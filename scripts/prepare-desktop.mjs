@@ -399,7 +399,7 @@ async function bundleNodeRuntime() {
 }
 
 await clearTracedBuildOutput();
-const canaryPlanted = await plantPayloadCanary();
+await plantPayloadCanary();
 await runNextBuild();
 
 // The tracer is not trusted to have kept this checkout's configuration and

@@ -58,7 +58,7 @@ import { SessionSearch } from "./SessionSearch";
 import { ProjectViewMenu, type ProjectViewMode } from "./ProjectViewMenu";
 import { ChatsSectionMenu } from "./ChatsSectionMenu";
 import { toggleId, pinnedFirst } from "@/lib/chat-groups";
-import { readPinnedSessionIds, splitPinnedFamilies } from "@/lib/pinned-sessions";
+import { splitPinnedFamilies } from "@/lib/pinned-sessions";
 import { ArchivedProjectsSection } from "./ArchivedProjectsSection";
 import { ScheduledSidebarRow } from "./scheduled/ScheduledSidebarRow";
 import { MainSessionSidebarRow, NeedsYouSection } from "./main-session/MainSessionSidebar";
@@ -70,8 +70,18 @@ import { isImeComposing } from "@/lib/ime";
 import { appNotify } from "@/lib/notification-store";
 import { shortenPath } from "@/lib/display-path";
 import { forkFailureMessage } from "@/lib/session-fork-client";
+import { useSessionUiState } from "@/hooks/useSessionUiState";
+import {
+  clearLegacySessionUiFlags,
+  hasLegacySessionUiFlags,
+  legacySessionUiRequests,
+  readLegacySessionUiFlags,
+  type LegacySessionUiFlags,
+} from "@/lib/session-ui-legacy";
+import type { SessionUiStateRequest } from "@/lib/session-ui-state-shared";
 import {
   archiveProjectRoot,
+  bindArchivedProjects,
   restoreProjectRoot,
   setArchiveExpanded,
   useArchiveExpanded,
@@ -294,12 +304,12 @@ function writeProjectsSectionCollapsed(collapsed: boolean): void {
   projectsSectionListeners.forEach((cb) => cb());
 }
 
-function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
-  const stored = getPrefJson<unknown>(key);
-  return Array.isArray(stored)
-    ? new Set(stored.filter((id): id is string => typeof id === "string"))
-    : new Set();
-}
+const NO_LEGACY_UI_FLAGS: LegacySessionUiFlags = {
+  pinnedSessionIds: [],
+  archivedSessionIds: [],
+  pinnedProjectRoots: [],
+  archivedProjectRoots: [],
+};
 
 export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onBackgroundTaskDone, onRunningSessionIdsChange, onSessionsChange, headerControls, onOpenTerminal, onOpenMainSession, mainSessionOpen = false, onMainSessionStarted, onOpenScheduled, scheduledOpen = false, onGenerateTitle, onOpenFullHistory, onOpenArtifacts, artifactsOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
@@ -315,17 +325,39 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     const stored = getPrefJson<unknown>(APP_PREF_KEYS.chatSessionPages);
     return typeof stored === "number" && Number.isInteger(stored) && stored > 0 ? stored : 0;
   });
+  // Pins and archive of sessions, chats and projects live in the server's
+  // `pi-web-session-state.json` (#272), never in localStorage: the desktop
+  // webview's storage belongs to one `127.0.0.1:<port>` origin, and a new port
+  // after an upgrade lost every pin. Chats and project sessions share the id
+  // space; a project's pinned sessions come first in it (S2), project sessions
+  // archived one by one (#200) leave for a "Show archived" fold at its end,
+  // and pinned projects sit above the others.
+  const sessionUi = useSessionUiState();
+  // What an older build left in localStorage: shown until the server holds it,
+  // then migrated and cleared (lib/session-ui-legacy.ts).
+  const [legacyUiFlags, setLegacyUiFlags] = useState<LegacySessionUiFlags>(readLegacySessionUiFlags);
+  const legacyMigrationStartedRef = useRef(false);
+  const uiFlags = useMemo(() => {
+    const pinned = new Set<string>(legacyUiFlags.pinnedSessionIds);
+    const archived = new Set<string>(legacyUiFlags.archivedSessionIds);
+    const projects = new Set<string>(legacyUiFlags.pinnedProjectRoots);
+    const archivedProjects = new Set<string>(legacyUiFlags.archivedProjectRoots);
+    for (const [id, entry] of Object.entries(sessionUi.state.sessions)) {
+      if (entry.pinnedAt !== undefined) pinned.add(id);
+      if (entry.archivedAt !== undefined) archived.add(id);
+    }
+    for (const entry of Object.values(sessionUi.state.projects)) projects.add(entry.root);
+    for (const entry of Object.values(sessionUi.state.archivedProjects ?? {})) archivedProjects.add(entry.root);
+    return { pinned, archived, projects, archivedProjects };
+  }, [legacyUiFlags, sessionUi.state]);
   // Pinned sessions (chats and project sessions alike) sit under Pinned, above every
-  // section, like Claude Desktop; the set is a browser preference keyed by root id.
-  const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(() => readPinnedSessionIds());
+  // section, like Claude Desktop; the set is kept by the server with the other flags.
+  const pinnedSessionIds = uiFlags.pinned;
+  const archivedChats = uiFlags.archived;
+  const archivedSessions = uiFlags.archived;
+  const pinnedProjects = uiFlags.projects;
   const [pinnedCollapsed, setPinnedCollapsed] = useState(() => getPref(APP_PREF_KEYS.collapsedPinned) === "1");
-  const [archivedChats, setArchivedChats] = useState<Set<string>>(() => readIdSetPref(APP_PREF_KEYS.archivedChats));
   const [showArchivedChats, setShowArchivedChats] = useState(false);
-  // Project sessions archived one by one (#200). They leave their project's
-  // list for a "Show archived" fold at its end; a search still finds them.
-  const [archivedSessions, setArchivedSessions] = useState<Set<string>>(() => readIdSetPref(APP_PREF_KEYS.archivedSessions));
-  // S2: pinned projects sit above the others, kept per browser like pinned chats.
-  const [pinnedProjects, setPinnedProjects] = useState<Set<string>>(() => readIdSetPref(APP_PREF_KEYS.pinnedProjects));
   // S6: the project whose sessions the confirmation would delete.
   const [projectSessionsDelete, setProjectSessionsDelete] = useState<{ root: string; name: string; ids: string[]; kept: number } | null>(null);
   const [projectSessionsDeleting, setProjectSessionsDeleting] = useState(false);
@@ -653,29 +685,50 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [collapsedProjects]);
 
   useEffect(() => {
-    if (pinnedSessionIds.size === 0) removePref(APP_PREF_KEYS.pinnedSessions);
-    else setPrefJson(APP_PREF_KEYS.pinnedSessions, [...pinnedSessionIds]);
-  }, [pinnedSessionIds]);
-
-  useEffect(() => {
     if (pinnedCollapsed) setPref(APP_PREF_KEYS.collapsedPinned, "1");
     else removePref(APP_PREF_KEYS.collapsedPinned);
   }, [pinnedCollapsed]);
 
-  useEffect(() => {
-    if (archivedChats.size === 0) removePref(APP_PREF_KEYS.archivedChats);
-    else setPrefJson(APP_PREF_KEYS.archivedChats, [...archivedChats]);
-  }, [archivedChats]);
+  const { apply: applySessionUi, synced: sessionUiSynced } = sessionUi;
+  const sessionUiRef = useRef(sessionUi);
+  sessionUiRef.current = sessionUi;
+  const sessionUiErrorRef = useRef<string | null>(null);
+  sessionUiErrorRef.current = sessionUi.error;
+  const applySessionUiChange = useCallback((request: SessionUiStateRequest) => {
+    void applySessionUi(request).then((ok) => {
+      if (!ok) appNotify.error({ message: t("sidebar.uiStateFailed", { error: sessionUiErrorRef.current ?? "unknown error" }) });
+    });
+  }, [applySessionUi, t]);
+  const toggleSessionPin = useCallback((id: string) => {
+    applySessionUiChange({ action: "set", ids: [id], pinned: !uiFlags.pinned.has(id) });
+  }, [applySessionUiChange, uiFlags]);
+  const toggleSessionArchive = useCallback((id: string) => {
+    applySessionUiChange({ action: "set", ids: [id], archived: !uiFlags.archived.has(id) });
+  }, [applySessionUiChange, uiFlags]);
+  const toggleProjectPin = useCallback((root: string) => {
+    // A file written by pi-web may key the project by another projectKey than its root.
+    const key = Object.entries(sessionUi.state.projects).find(([, entry]) => entry.root === root)?.[0] ?? root;
+    applySessionUiChange({ action: "pin-project", projectKey: key, root, pinned: !uiFlags.projects.has(root) });
+  }, [applySessionUiChange, sessionUi.state.projects, uiFlags]);
 
+  // The project archive store (also read by AppShell) follows the server state.
   useEffect(() => {
-    if (archivedSessions.size === 0) removePref(APP_PREF_KEYS.archivedSessions);
-    else setPrefJson(APP_PREF_KEYS.archivedSessions, [...archivedSessions]);
-  }, [archivedSessions]);
+    bindArchivedProjects(sessionUiSynced ? uiFlags.archivedProjects : null, applySessionUi);
+  }, [applySessionUi, sessionUiSynced, uiFlags.archivedProjects]);
+  useEffect(() => () => bindArchivedProjects(null, null), []);
 
+  // One-time move of an older build's localStorage flags into the server state.
+  // A failed write keeps them for the next launch rather than retrying in a loop.
   useEffect(() => {
-    if (pinnedProjects.size === 0) removePref(APP_PREF_KEYS.pinnedProjects);
-    else setPrefJson(APP_PREF_KEYS.pinnedProjects, [...pinnedProjects]);
-  }, [pinnedProjects]);
+    if (!sessionUiSynced || legacyMigrationStartedRef.current || !hasLegacySessionUiFlags(legacyUiFlags)) return;
+    legacyMigrationStartedRef.current = true;
+    const flags = legacyUiFlags;
+    void Promise.all(legacySessionUiRequests(flags).map((request) => applySessionUi(request))).then((results) => {
+      if (!results.every(Boolean)) return;
+      clearLegacySessionUiFlags();
+      setLegacyUiFlags(NO_LEGACY_UI_FLAGS);
+    });
+  }, [applySessionUi, legacyUiFlags, sessionUiSynced]);
 
   useEffect(() => {
     if (chatSessionPages === 0) removePref(APP_PREF_KEYS.chatSessionPages);
@@ -700,10 +753,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
       source = new EventSource("/api/agent/running/events");
       source.onmessage = async (e) => {
         try {
-          const data = JSON.parse(e.data) as { type?: string; runningSessionIds?: string[]; sessionListVersion?: number };
+          const data = JSON.parse(e.data) as { type?: string; runningSessionIds?: string[]; sessionListVersion?: number; sessionUiStateRevision?: number | null };
           if (data.type === "running") {
             sseAuthoritativeRef.current = true;
             setRunningSessionIds(new Set(data.runningSessionIds ?? []));
+            sessionUiRef.current.noteRevision(data.sessionUiStateRevision);
           }
           if (typeof data.sessionListVersion === "number"
             && data.sessionListVersion !== sessionListVersionRef.current) {
@@ -727,7 +781,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
     connect();
     const onVisible = () => {
-      if (document.visibilityState === "visible") connect();
+      if (document.visibilityState !== "visible") return;
+      connect();
+      // Pins/archive may have changed in another window while this one was hidden.
+      void sessionUiRef.current.refresh();
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("online", connect);
@@ -1195,15 +1252,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   }, [onSelectSession, setSessionUnread]);
 
   const togglePin = useCallback((session: SessionInfo) => {
-    setPinnedSessionIds((current) => toggleId(current, session.id));
-  }, []);
+    toggleSessionPin(session.id);
+  }, [toggleSessionPin]);
 
   const handleSessionDeleted = useCallback((id: string) => {
     // A deleted session leaves the pin list too, so the id cannot pin a later session.
-    setPinnedSessionIds((current) => (current.has(id) ? toggleId(current, id) : current));
+    if (pinnedSessionIds.has(id)) toggleSessionPin(id);
     onSessionDeleted?.(id);
     loadSessions();
-  }, [loadSessions, onSessionDeleted]);
+  }, [loadSessions, onSessionDeleted, pinnedSessionIds, toggleSessionPin]);
 
   const continueChatInProject = useCallback(async (chat: SessionInfo, cwd: string) => {
     setContinueChat(null);
@@ -1431,7 +1488,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         : []),
       { label: revealProjectLabel, onSelect: () => void revealProjectInFileManager(projectRoot) },
       { kind: "separator" as const },
-      { label: t(pinnedProjects.has(projectRoot) ? "sidebar.unpinProject" : "sidebar.pinProject"), onSelect: () => setPinnedProjects((current) => toggleId(current, projectRoot)) },
+      { label: t(pinnedProjects.has(projectRoot) ? "sidebar.unpinProject" : "sidebar.pinProject"), onSelect: () => toggleProjectPin(projectRoot) },
       { label: t("sidebar.archiveProject"), onSelect: () => archiveProject(projectRoot) },
       ...(projectSessionsToDelete(projectRoot).ids.length > 0
         ? [{ label: t("sidebar.deleteProjectSessions", { count: projectSessionsToDelete(projectRoot).ids.length }), onSelect: () => requestProjectSessionsDelete(projectRoot) }]
@@ -1439,7 +1496,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     ], at);
     setProjectMenu((current) => (current?.root === projectRoot ? null : current));
     return shown;
-  }, [archiveProject, onOpenTerminal, pinnedProjects, projectSessionsToDelete, requestProjectSessionsDelete, restoreProject, revealProjectInFileManager, revealProjectLabel, showNativeBranchMenu, showNativeWorktreeMenu, t]);
+  }, [archiveProject, onOpenTerminal, pinnedProjects, projectSessionsToDelete, toggleProjectPin, requestProjectSessionsDelete, restoreProject, revealProjectInFileManager, revealProjectLabel, showNativeBranchMenu, showNativeWorktreeMenu, t]);
 
   /** "…" opens the menu under the button; a right-click opens it at the cursor. */
   const openProjectMenu = useCallback((e: React.MouseEvent<HTMLElement>, projectRoot: string, archived = false) => {
@@ -1592,7 +1649,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         onTogglePin={togglePin}
         chatActions={{
           archived: archivedChats.has(id),
-          onToggleArchive: () => setArchivedChats((current) => toggleId(current, id)),
+          onTogglePin: () => toggleSessionPin(id),
+          onToggleArchive: () => toggleSessionArchive(id),
         }}
         onSessionDeleted={handleSessionDeleted}
       />
@@ -1638,7 +1696,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 
   const sessionArchiveActions = (id: string): SessionArchiveActions => ({
     archived: archivedSessions.has(id),
-    onToggleArchive: () => setArchivedSessions((current) => toggleId(current, id)),
+    onToggleArchive: () => toggleSessionArchive(id),
+    pinned: pinnedSessionIds.has(id),
+    onTogglePin: () => toggleSessionPin(id),
   });
 
   const renderProjectGroup = (group: ReturnType<typeof groupByProject>[number], archived = false) => {
@@ -2554,7 +2614,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           onTogglePin={() => {
             const root = projectMenu.root;
             closeProjectMenu();
-            setPinnedProjects((current) => toggleId(current, root));
+            toggleProjectPin(root);
           }}
           deleteSessionsCount={projectSessionsToDelete(projectMenu.root).ids.length}
           onDeleteSessions={() => {
@@ -2854,6 +2914,9 @@ function showProjectActivity(
 interface SessionArchiveActions {
   archived: boolean;
   onToggleArchive: () => void;
+  /** A session can be pinned like a chat; absent where a row offers no pin. */
+  pinned?: boolean;
+  onTogglePin?: () => void;
 }
 
 /** Chats: the same archive pair; pinning is the shared Pin / Unpin entry (`onTogglePin`). */

@@ -346,7 +346,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     isNew,
     editEntryId,
     showScrollToBottom,
-    sessionIdRef, scrollContainerRef,
+    sessionIdRef, scrollContainerRef, messageContentRef,
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleAbort, handleAbortRetry, startSideChat, handleFork, handleEditContent, cancelEdit, handleModelChange,
@@ -441,7 +441,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       left: Math.max(64, Math.min(window.innerWidth - 64, rect.left + rect.width / 2)),
       sourceEntryId,
     });
-  }, [quoteSelectionEnabled, quoteInputOpen]);
+  }, [messageContentRef, quoteSelectionEnabled, quoteInputOpen]);
 
   useEffect(() => {
     if (!quoteInputOpen || !quotedSelection) return;
@@ -594,7 +594,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   );
   const [appliedLazyLoadSessionKey, setAppliedLazyLoadSessionKey] = useState(lazyLoadSessionKey);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const messageContentRef = useRef<HTMLDivElement | null>(null);
   const prevScrollDistanceRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
   const restoreStartedRef = useRef(false);
@@ -662,7 +661,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         oldestEntryId: searchHistoryRef.current.historyCursor,
       });
     };
-  }, [scrollContainerRef]);
+  }, [messageContentRef, scrollContainerRef]);
 
   useEffect(() => {
     if (searchTarget) setPendingScrollRestore(null);
@@ -737,7 +736,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       scrollToBottom("instant");
       setPendingScrollRestore(null);
     }
-  }, [entryIds, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget, visibleCount]);
+  }, [entryIds, messageContentRef, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget, visibleCount]);
 
   useEffect(() => {
     if (!searchTarget || loading) return;
@@ -1151,6 +1150,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [
     agentRunning,
     lastUserMsgRef,
+    messageContentRef,
     messages.length,
     promptAnchorActive,
     scrollContainerRef,

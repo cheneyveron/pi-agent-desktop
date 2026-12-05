@@ -1,10 +1,6 @@
 {
-  "pi": {
-    "version": "1.5.2",
-    "reason": "Upgrade the bundled SDK to pi 1.5.2; checked against its changelog (missing-cwd Continue/Fork prompt is TUI-only, pi-web keeps its own switchSession; Anthropic OAuth reports a current Claude Code version)."
-  },
   "pi-web": {
     "version": "0.15.0",
-    "reason": "Merged upstream abcwyc/pi-agent-desktop main@211bd1e (desktop 0.8.7 ships pi-web 0.15.0, docs/merge-history.md); pi-web 0.16.0 is not in upstream yet."
+    "reason": "Desktop 0.7.23 ships pi-web 0.15.0; upstream 0.16.0–0.20.0 will be merged separately after their UI changes are reviewed item by item."
   }
 }
