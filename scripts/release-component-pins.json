@@ -1,6 +1,10 @@
 {
+  "pi": {
+    "version": "1.7.0",
+    "reason": "Desktop 0.7.23 ships pi 1.7.0, the SDK upstream abcwyc/pi-agent-desktop 0.8.9 bundles. pi 1.8.0 (latest stable, 2026-12-03) is not adapted yet: its SDK changes need their own review and an upgrade change (pi-web's exact system prompts, the tool and MCP runtime). Until then the fork's transitive audit fixes in package.json cover the pi-coding-agent dependency tree."
+  },
   "pi-web": {
     "version": "0.15.0",
-    "reason": "Desktop 0.7.23 ships pi-web 0.15.0; upstream 0.16.0–0.20.0 will be merged separately after their UI changes are reviewed item by item."
+    "reason": "Desktop 0.7.23 ships pi-web 0.15.0; upstream 0.16.0–0.21.0 (0.21.0 latest, 2026-12-04) will be merged separately after their UI changes are reviewed item by item."
   }
 }
