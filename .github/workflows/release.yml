@@ -177,59 +177,21 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.7.23
+            ## Pi Agent Desktop 0.8.9
 
-            This release brings in upstream's changes through 0.8.9: pins and archive kept by the app, per-session drafts, faster session search, and a set of fixes.
+            The version number now follows upstream: this build is the same as 0.7.23 (upstream changes through 0.8.9), renumbered 0.8.9. From now on the desktop version is never lower than the upstream version it includes.
 
-            ### New
-
-            - **Pins and archive survive a port change.** Pinned and archived sessions, chats and projects are saved by the app instead of in browser storage, so they no longer disappear when the desktop app starts on a different port (for example after a Homebrew upgrade). Pinning and archiving are mutually exclusive.
-            - **Faster session search.** Repeat full-text searches across sessions take milliseconds instead of re-reading every session file.
-            - **Lighter background windows.** A window hidden for 30 seconds releases its session's idle event stream and file watches, and reconnects when you come back.
-
-            ### Fixed
-
-            - Drafts typed in two tabs no longer overwrite each other; each session keeps its own draft.
-            - The model list no longer briefly shows only built-in models right after a catalog refresh.
-            - Chat replies stay above the composer as they stream, following the rendered height.
-            - Overdue app notices stay scheduled for their expiry.
-            - Session search finds messages that contain Unicode line separators.
-            - Linux: pasting an image falls back to the system clipboard.
-            - Scripted HTML file previews that use storage work again.
-            - A fence line with text after it (such as ```js) inside a code block no longer ends the block early.
-            - Scheduled tasks whose day of month is `*` no longer fail to compute their last run in months shorter than 31 days.
-            - Secrets in `;name=value` parameters of MCP server URLs are masked.
-            - Windows: paths can no longer use `..` to climb above a drive or network-share root, and Explorer opens paths with normalized slashes.
-            - Dependency security updates (Next.js 16.4.6, pi-coding-agent transitive minimatch, cross-spawn, ws and zod).
+            If you are on 0.7.23 there is nothing new to see after upgrading.
 
             Bundled components: pi 1.7.0, pi-web 0.15.0.
 
             ---
 
-            ## Pi Agent Desktop 0.7.23
+            ## Pi Agent Desktop 0.8.9
 
-            本版合入上游 0.8.9 之前的变更：应用保存的置顶与存档、每个会话独立的草稿、更快的会话搜索，以及一组修复。
+            版本号改为跟上游一致：这一版和 0.7.23 内容相同（已合入上游 0.8.9 之前的变更），只是编号改成 0.8.9。以后桌面版的版本号不会低于它合入的上游版本。
 
-            ### 新增
-
-            - **换端口启动后置顶与存档不丢失。** 置顶和存档的会话、Chat 与项目改由应用保存，不再放在浏览器存储里，桌面版换用其他端口启动时（例如 Homebrew 升级后）不会再丢失。置顶与存档现在互斥。
-            - **会话搜索更快。** 重复的跨会话全文搜索只需几毫秒，不再每次重读所有会话文件。
-            - **后台窗口更省资源。** 窗口隐藏 30 秒后会释放当前会话的空闲事件流和文件监听，回到窗口时自动重连。
-
-            ### 修复
-
-            - 两个标签页里的草稿不再互相覆盖，每个会话各自保存草稿。
-            - 刷新模型目录后，模型列表不再短暂只显示内置模型。
-            - 流式回复时，回复内容会跟随渲染高度保持在输入框上方。
-            - 过期的应用通知会按原定时间清除。
-            - 会话搜索能找到包含 Unicode 行分隔符的消息。
-            - Linux：粘贴图片时会回退到系统剪贴板。
-            - 使用存储的脚本型 HTML 文件预览恢复正常。
-            - 代码块内带后续文字的围栏行（如 ```js）不再提前结束代码块。
-            - 日期字段为 `*` 的定时任务，在不足 31 天的月份里计算上次运行时间不再出错。
-            - MCP 服务器 URL 中 `;name=value` 形式的参数里的密钥会被遮盖。
-            - Windows：路径不能再用 `..` 越过盘符或网络共享根目录；资源管理器打开路径时统一为正确的斜杠。
-            - 依赖安全更新（Next.js 16.4.6，以及 pi-coding-agent 的传递依赖 minimatch、cross-spawn、ws 和 zod）。
+            已经是 0.7.23 的，升级后没有新的变化。
 
             内置组件版本：pi 1.7.0、pi-web 0.15.0。
 

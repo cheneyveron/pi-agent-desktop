@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import {
   fetchRecentReleases,
   nextDesktopVersion,
@@ -13,7 +14,17 @@ const lockPath = join(rootDir, "src-tauri", "Cargo.lock");
 const desktopPackage = JSON.parse(await readFile(packagePath, "utf8"));
 const current = normalizeVersion(desktopPackage.version);
 const released = await fetchRecentReleases("cheneyveron/pi-agent-desktop", { allowMissing: true });
-const next = nextDesktopVersion(current, released.map((release) => release.version));
+// The upstream desktop version this tree has merged (from upstream/main when that ref exists).
+let upstream;
+try {
+  const text = execFileSync("git", ["show", "upstream/main:src-tauri/pi-agent-desktop-package.json"], { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const candidate = normalizeVersion(JSON.parse(text).version);
+  execFileSync("git", ["merge-base", "--is-ancestor", "upstream/main", "HEAD"], { cwd: rootDir, stdio: "ignore" }); // only when merged
+  upstream = candidate;
+} catch {
+  upstream = undefined;
+}
+const next = nextDesktopVersion(current, released.map((release) => release.version), upstream);
 
 desktopPackage.version = next;
 await writeFile(packagePath, `${JSON.stringify(desktopPackage, null, 2)}\n`);

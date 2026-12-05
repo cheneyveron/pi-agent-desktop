@@ -62,15 +62,23 @@ export function nextPatchVersion(value) {
  * version that has not been released yet stays as-is so repeated component
  * syncs do not skip a patch number.
  */
-export function nextDesktopVersion(current, releasedVersions) {
-  const normalizedCurrent = normalizeVersion(current);
+/**
+ * The next desktop version: never one already released, and never behind the
+ * upstream desktop version this tree has merged (2026-12-05: the fork kept its
+ * own 0.7.x line while upstream was at 0.8.9, which read as being behind).
+ */
+export function nextDesktopVersion(current, releasedVersions, upstreamVersion) {
   const released = (releasedVersions ?? []).map(normalizeVersion);
-  if (!released.some((version) => compareVersions(version, normalizedCurrent) === 0)) {
-    return normalizedCurrent;
+  let candidate = normalizeVersion(current);
+  if (upstreamVersion && compareVersions(normalizeVersion(upstreamVersion), candidate) > 0) {
+    candidate = normalizeVersion(upstreamVersion);
+  }
+  if (!released.some((version) => compareVersions(version, candidate) === 0)) {
+    return candidate;
   }
   const newest = released.reduce(
     (highest, version) => (compareVersions(version, highest) > 0 ? version : highest),
-    normalizedCurrent,
+    candidate,
   );
   return nextPatchVersion(newest);
 }

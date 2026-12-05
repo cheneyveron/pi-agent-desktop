@@ -35,6 +35,15 @@ test("never reuses a released version, including a prerelease", () => {
   assert.equal(nextDesktopVersion("0.7.3", ["0.7.2", "0.7.3", "0.7.4-rc.1"]), "0.7.5");
 });
 
+test("never falls behind the merged upstream desktop version", () => {
+  assert.equal(nextDesktopVersion("0.7.23", ["0.7.22", "0.7.23"], "0.8.9"), "0.8.9");
+  // A second fork release on the same upstream base goes on from there.
+  assert.equal(nextDesktopVersion("0.8.9", ["0.7.23", "0.8.9"], "0.8.9"), "0.8.10");
+  // Ahead of upstream already: upstream does not pull it back.
+  assert.equal(nextDesktopVersion("0.8.10", ["0.8.9", "0.8.10"], "0.8.9"), "0.8.11");
+  assert.equal(nextDesktopVersion("0.7.4", ["0.7.3"], undefined), "0.7.4");
+});
+
 test("only accepts explicit pins for the exact bundled component version", () => {
   assert.equal(isReleasePinValid({ version: "0.8.7", reason: "Fork compatibility review" }, "0.8.7"), true);
   assert.equal(isReleasePinValid({ version: "0.8.8", reason: "Wrong version" }, "0.8.7"), false);
