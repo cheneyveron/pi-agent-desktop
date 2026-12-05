@@ -177,21 +177,27 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.8.9
+            ## Pi Agent Desktop 0.8.10
 
-            The version number now follows upstream: this build is the same as 0.7.23 (upstream changes through 0.8.9), renumbered 0.8.9. From now on the desktop version is never lower than the upstream version it includes.
+            A security update.
 
-            If you are on 0.7.23 there is nothing new to see after upgrading.
+            ### Fixed
+
+            - **Windows updates are unpacked by a patched zip library.** The built-in updater moves to tauri-plugin-updater 2.14.1, which uses zip 9.9.0 and fixes GHSA-m665-v7pm-7grj (an archive whose two file headers disagree could be read as different files) and the unbounded symlink-target handling. Updates were already signature-checked before unpacking.
+            - The static demo site builds with cross-spawn 7.1.2 (Windows command-injection advisories); this does not affect the desktop app.
 
             Bundled components: pi 1.7.0, pi-web 0.15.0.
 
             ---
 
-            ## Pi Agent Desktop 0.8.9
+            ## Pi Agent Desktop 0.8.10
 
-            版本号改为跟上游一致：这一版和 0.7.23 内容相同（已合入上游 0.8.9 之前的变更），只是编号改成 0.8.9。以后桌面版的版本号不会低于它合入的上游版本。
+            安全更新。
 
-            已经是 0.7.23 的，升级后没有新的变化。
+            ### 修复
+
+            - **Windows 更新改用修复过的 zip 库解压。** 内置更新程序升级到 tauri-plugin-updater 2.14.1，使用 zip 9.9.0，修复 GHSA-m665-v7pm-7grj（两处文件头不一致的压缩包会被读成不同的文件）以及符号链接目标无上限的问题。更新包在解压前本来就会先校验签名。
+            - 静态演示站点构建改用 cross-spawn 7.1.2（Windows 命令注入公告），不影响桌面版。
 
             内置组件版本：pi 1.7.0、pi-web 0.15.0。
 
