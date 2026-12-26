@@ -179,14 +179,14 @@ function isProxyRewrittenSameOrigin(request: Request, origin: string): boolean {
   return originAuthority !== null && originAuthority === normalizeAuthority(host);
 }
 
-/** Reject browser cross-site API requests while preserving non-browser clients. */
+/** Reject browser cross-origin API requests while preserving non-browser clients. */
 export function isApiRequestOriginAllowed(
   request: Request,
   remoteAccess: RemoteAccessConfig | null = readRemoteAccessConfig(),
 ): boolean {
   const origin = request.headers.get("origin");
   const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite === "cross-site") return false;
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return false;
   if (!origin) return true;
 
   const requestOrigin = getRequestOrigin(request);
