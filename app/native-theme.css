@@ -11121,6 +11121,11 @@ textarea.plugin-settings-input {
   .settings-appearance .settings-theme-option { flex: 1 1 0; padding-inline: 5px; gap: 0; }
   .settings-appearance .settings-theme-option svg { display: none; }
 }
+/* The fork's six palettes do not fit one row on the narrowest phones: two rows of three. */
+@media (max-width: 360px) {
+  .settings-appearance .settings-theme-options { flex-wrap: wrap; }
+  .settings-appearance .settings-theme-option { flex: 1 1 30%; }
+}
 @media (pointer: coarse) {
   .settings-appearance .settings-theme-option { min-height: 44px; }
 }

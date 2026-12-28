@@ -128,11 +128,12 @@ export async function checkThemes({ browser, base }) {
     await page.keyboard.press("Escape");
     await page.reload();
     await expectTheme("dark");
-    // The tinted palettes were removed: a saved one falls back to the system scheme.
-    for (const removed of ["mist", "rose", "pine"]) {
-      await page.evaluate((value) => localStorage.setItem("pi-theme", value), removed);
+    // The fork keeps the tinted palettes upstream removed: a saved one is applied on load.
+    for (const tinted of ["mist", "rose", "pine"]) {
+      await page.evaluate((value) => localStorage.setItem("pi-theme", value), tinted);
       await page.reload();
-      await expectTheme("light");
+      await page.waitForFunction((value) => document.documentElement.dataset.theme === value, tinted);
+      assert.equal(await page.locator("html").evaluate((root) => root.classList.contains("dark")), tinted === "pine");
     }
     // The fork has no topbar theme/language menus (declined upstream UI); the
     // Settings radios above are the only theme control.

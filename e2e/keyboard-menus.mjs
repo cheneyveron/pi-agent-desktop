@@ -1,42 +1,43 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
-/** The project chooser and the session menu, by keyboard: focus goes in, one Escape closes one layer, focus comes back. */
+/**
+ * The folder browser and the session menu, by keyboard: focus goes in, one Escape closes one layer, focus comes back.
+ * The fork opens its folder browser straight from Add project; upstream's chooser modal in between is declined
+ * (docs/merge-history.md).
+ */
 export async function checkKeyboardMenus(page, artifacts) {
   const add = page.locator('button.sidebar-project-tree-add[aria-label="Add project"]');
-  const modal = page.locator(".project-picker-modal-overlay");
-  const focusIn = (locator) => locator.evaluate((node) => node.contains(document.activeElement));
+  const browser = page.locator(".directory-picker-backdrop");
+  const path = browser.locator("#directory-path");
   const focused = (locator) => locator.evaluate((node) => node === document.activeElement);
+  const behindBrowser = () => page.evaluate(() => Boolean(document.querySelector(".app-sidebar, .center-content")
+    ?.closest("[data-modal-background]")?.contains(document.activeElement)));
   const open = async () => {
     await add.focus();
     await page.keyboard.press("Enter");
-    await modal.waitFor();
-    assert.ok(await focusIn(modal), "focus moves into the project chooser");
+    await path.waitFor();
+    assert.ok(await focused(path), "focus moves into the folder browser");
   };
 
   await open();
   await page.screenshot({ path: join(artifacts, "project-chooser.png") });
   await page.keyboard.press("Escape");
-  await modal.waitFor({ state: "detached" });
+  await browser.waitFor({ state: "detached" });
   assert.ok(await focused(add), "focus returns to Add project");
 
   await open();
-  await modal.getByRole("button", { name: "Close", exact: true }).click();
-  await modal.waitFor({ state: "detached" });
+  await browser.getByRole("button", { name: "Close", exact: true }).click();
+  await browser.waitFor({ state: "detached" });
   assert.ok(await focused(add), "the close button returns focus too");
 
-  // The folder browser and its new-folder form open above: one Escape closes one of them.
+  // The new-folder form opens above the folder browser: one Escape closes one of them.
   await open();
-  await modal.getByRole("button", { name: "Open Folder…" }).click();
-  const browser = page.locator(".directory-picker-backdrop");
-  const path = browser.locator("#directory-path");
-  await path.waitFor();
-  assert.ok(await focused(path), "focus moves into the folder browser");
   for (const key of ["Shift+Tab", "Tab"]) {
     await path.focus();
     for (let i = 0; i < 30; i += 1) {
       await page.keyboard.press(key);
-      assert.equal(await focusIn(modal), false, `${key} ${i + 1} left the folder browser for the chooser below`);
+      assert.equal(await behindBrowser(), false, `${key} ${i + 1} left the folder browser for the page behind it`);
     }
   }
   const create = browser.getByRole("button", { name: "New directory", exact: true });
@@ -47,14 +48,10 @@ export async function checkKeyboardMenus(page, artifacts) {
   await name.waitFor({ state: "detached" });
   assert.equal(await browser.count(), 1, "Escape in the new-folder form leaves the folder browser open");
   assert.ok(await focused(create), "focus returns to New directory");
-  // Even with focus lost to the page, Escape reaches only the top layer.
+  // Even with focus lost to the page, Escape reaches the top layer.
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("Escape");
   await browser.waitFor({ state: "detached" });
-  assert.equal(await modal.count(), 1, "Escape in the folder browser leaves the chooser open");
-  assert.ok(await focused(modal.getByRole("button", { name: "Open Folder…" })), "focus returns to Open Folder");
-  await page.keyboard.press("Escape");
-  await modal.waitFor({ state: "detached" });
 
   const trigger = page.getByRole("button", { name: "Session actions", exact: true });
   await trigger.focus();
@@ -106,5 +103,5 @@ export async function checkKeyboardMenus(page, artifacts) {
   await settings.waitFor({ state: "detached" });
   assert.ok(await focused(gear), "focus returns to the gear");
   console.log("PASS: Settings keeps the keyboard inside, and its choices answer to arrows");
-  console.log("PASS: project chooser and session menu work from the keyboard");
+  console.log("PASS: folder browser and session menu work from the keyboard");
 }
