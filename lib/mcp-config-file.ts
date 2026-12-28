@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readlinkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readlinkSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { McpExposure } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
+import { renameReplacingSync } from "./atomic-file";
 import { serializeByKey } from "./key-serializer";
 import {
   globalMcpConfigPath,
@@ -189,8 +190,8 @@ export function serializeMcpConfig(document: Record<string, unknown>, originalTe
 /**
  * The document the SDK's editors read: `{}` for a missing file, else the
  * parsed text, which must be an object whose `mcpServers` is an object when
- * present. No byte-order mark is stripped, as the SDK strips none. A syntax
- * error never quotes the file (`jsonErrorMessage()`), which may hold secrets.
+ * present. A syntax error never quotes the file (`jsonErrorMessage()`), which
+ * may hold secrets.
  */
 export function parseMcpConfigDocument(text: string | undefined, path: string): Record<string, unknown> {
   let parsed: unknown;
@@ -322,7 +323,7 @@ function writeAtomically(realPath: string, text: string, mode: number): void {
     // others, and nothing already at the temporary path is written through. chmod sets the final mode.
     writeFileSync(temp, text, { encoding: "utf8", flag: "wx", mode: 0o600, flush: true });
     chmodSync(temp, mode);
-    renameSync(temp, realPath);
+    renameReplacingSync(temp, realPath);
   } catch (error) {
     try {
       unlinkSync(temp);
@@ -383,7 +384,9 @@ export function editMcpConfigFile<T>(
       let text: string | undefined;
       let existingMode: number | undefined;
       if (read.ok) {
-        text = read.text;
+        // A leading byte-order mark is dropped, as the SDK's `editMcpServers()`
+        // drops it: neither parsed nor written back.
+        text = read.text.replace(/^\uFEFF/, "");
         existingMode = read.mode;
       } else if (read.code !== "ENOENT") {
         throw new McpConfigWriteError(read.reason, resolved.path, `${resolved.path}: ${read.error}`);

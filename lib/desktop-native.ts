@@ -106,7 +106,7 @@ async function readResponseBytesWithinLimit(
 }
 
 /** Native folder-selection dialog (desktop shell only). Resolves null when cancelled. */
-export async function selectDirectoryNative(defaultPath?: string): Promise<string | null> {
+export async function selectDirectoryNative(defaultPath?: string, title = "Select project folder"): Promise<string | null> {
   if (!isTauriDesktop()) {
     throw new Error("Native directory selection is only available in the desktop app.");
   }
@@ -115,7 +115,7 @@ export async function selectDirectoryNative(defaultPath?: string): Promise<strin
     directory: true,
     multiple: false,
     defaultPath,
-    title: "Select project folder",
+    title,
   });
   return typeof selection === "string" ? selection : null;
 }
@@ -353,12 +353,14 @@ export function handleExternalLinkClick(
     altKey: boolean;
   },
   url: string | undefined | null,
+  /** The shell refused the address (a malformed or relative URL, another scheme). */
+  onError: (error: unknown) => void = (error) => console.error("Open link failed:", error),
 ): void {
   if (!url || !isTauriDesktop()) return;
   if (event.defaultPrevented || event.button !== 0) return;
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  void openExternal(url);
+  openExternal(url).catch(onError);
 }
 
 export async function setCloseQuitsNative(quit: boolean): Promise<void> {

@@ -3,8 +3,10 @@ name: Publish signed desktop release
 on:
   workflow_dispatch:
 
+# Read-only by default; each job that writes the release or pushes the cask
+# asks for contents: write itself.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: pi-agent-desktop-release
@@ -18,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out pi-agent-desktop
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Delete a draft left by a run at another commit
         env:
@@ -29,6 +31,8 @@ jobs:
 
   build:
     needs: draft
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -51,7 +55,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out pi-agent-desktop
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Require updater signing secrets
         shell: bash
@@ -103,7 +107,7 @@ jobs:
           echo "Signing as: $identity"
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -125,8 +129,9 @@ jobs:
           test "${sdk%%.*}" -ge 26
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       - name: Install Linux desktop dependencies
@@ -166,7 +171,7 @@ jobs:
       # step: Tauri signs with the imported keychain, notarizes the app and
       # staples the ticket before packing the DMG and updater archive.
       - name: Build, sign, and upload updater artifacts
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PI_AGENT_DESKTOP_UPDATER_PUBLIC_KEY: ${{ secrets.TAURI_UPDATER_PUBLIC_KEY }}
@@ -177,30 +182,51 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.8.10
+            ## Pi Agent Desktop 0.9.7
 
-            A security update.
+            ### New
 
-            ### Fixed
+            - **Documents in chats.** Attach PDF, Excel (.xlsx) and Word (.docx) files to a chat, and Pi reads their text. Scanned pages without text are not supported.
+            - **Folders in chats.** Add folders to a chat for Pi to read. It cannot change anything in them.
+            - **Clearer failures.** When a reply fails, a card explains why and offers Retry, Continue or Model settings. Without a connected model, a banner takes you straight to setup.
 
-            - **Windows updates are unpacked by a patched zip library.** The built-in updater moves to tauri-plugin-updater 2.14.1, which uses zip 9.9.0 and fixes GHSA-m665-v7pm-7grj (an archive whose two file headers disagree could be read as different files) and the unbounded symlink-target handling. Updates were already signature-checked before unpacking.
-            - The static demo site builds with cross-spawn 7.1.2 (Windows command-injection advisories); this does not affect the desktop app.
+            ### Improved
 
-            Bundled components: pi 1.7.0, pi-web 0.15.0.
+            - **Responsive copy buttons.** Copy buttons and window controls no longer stall right after the app starts.
+            - **Full history works.** Opening a session's full history shows the page again instead of an error.
+            - **Tighter access.** Opening a subfolder as a project no longer gives file access to the whole repository around it.
+            - **Intact Mac signature.** The app no longer changes its own files while running, which invalidated its macOS signature.
+            - **Easier to follow.** The app starts in your system language, right-clicking a session opens its menu, tool presets say what they allow, and projects whose folder is gone are greyed out.
+            - **Better search.** Session search now covers messages with images and more than 500 sessions.
+            - **Chinese punctuation.** The terminal accepts punctuation typed with a Chinese input method. Screen readers no longer receive the terminal's output.
+            - **Simpler start page.** The greeting above the input box on new sessions is gone.
+            - **Main session removed.** This build no longer has the main session: its page, sidebar row, Settings tab and background service are gone.
+
+            Bundled components: pi 1.11.0, pi-web 0.15.0 with selected upstream fixes through 0.25.0.
 
             ---
 
-            ## Pi Agent Desktop 0.8.10
+            ## Pi Agent Desktop 0.9.7
 
-            安全更新。
+            ### 新增
 
-            ### 修复
+            - **对话读文档。** 对话里可以附上 PDF、Excel（.xlsx）和 Word（.docx）文件，Pi 会读取其中的文字。没有文字的扫描件暂不支持。
+            - **对话读文件夹。** 可以为对话添加文件夹供 Pi 读取，Pi 不能修改里面的内容。
+            - **失败有说明。** 回复失败时会用卡片说明原因，并提供重试、继续或打开模型设置。没有连接模型时，横幅会直接带你去设置。
 
-            - **Windows 更新改用修复过的 zip 库解压。** 内置更新程序升级到 tauri-plugin-updater 2.14.1，使用 zip 9.9.0，修复 GHSA-m665-v7pm-7grj（两处文件头不一致的压缩包会被读成不同的文件）以及符号链接目标无上限的问题。更新包在解压前本来就会先校验签名。
-            - 静态演示站点构建改用 cross-spawn 7.1.2（Windows 命令注入公告），不影响桌面版。
+            ### 改进
 
-            内置组件版本：pi 1.7.0、pi-web 0.15.0。
+            - **复制不卡顿。** 应用刚启动时，复制按钮和窗口按钮不再长时间没有反应。
+            - **完整历史恢复。** 打开会话的完整历史时，不再显示报错，页面恢复正常。
+            - **访问更严格。** 把子文件夹作为项目打开后，不再能访问外层整个仓库的文件。
+            - **签名保持有效。** 应用运行时不再改动自身文件，macOS 签名不会因此失效。
+            - **操作更清楚。** 首次启动跟随系统语言，右键会话会打开菜单，工具预设会说明允许做什么，文件夹已不存在的项目会变灰。
+            - **搜索更全。** 会话搜索现在包括带图片的消息，会话超过 500 个时也能搜全。
+            - **中文标点。** 终端里可以用中文输入法输入标点。屏幕阅读器将不再读出终端内容。
+            - **起始页更简洁。** 新会话输入框上方的问候语已去掉。
+            - **主会话已移除。** 这一版不再包含主会话：页面、侧栏入口、设置页和后台服务都已去掉。
 
+            内置组件版本：pi 1.11.0、pi-web 0.15.0（含上游至 0.25.0 的部分修复）。
           releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true
@@ -250,13 +276,29 @@ jobs:
           rm -f "${APPLE_API_KEY_PATH:-/nonexistent}"
 
   manifest:
+    permissions:
+      contents: write
     needs: build
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out pi-agent-desktop
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Runs while the release is still a draft, so no updater ever sees the
+      # rate-limited api.github.com URLs that tauri-action wrote (#358).
+      - name: Point latest.json at direct download links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/pi-agent-desktop-package.json').version")"
+          dir="$RUNNER_TEMP/updater-manifest"
+          gh release download "v$version" -p latest.json -D "$dir" --clobber
+          gh release view "v$version" --json assets > "$dir/assets.json"
+          node scripts/updater-direct-urls.mjs "$dir/latest.json" "$dir/assets.json" "$GITHUB_REPOSITORY" "v$version"
+          gh release upload "v$version" "$dir/latest.json" --clobber
 
       - name: Read the release version
         id: version

@@ -9,7 +9,8 @@
  * (see the quickjs-wasi copy in prepare-desktop.mjs). This starts the staged
  * server the way the desktop shell does, creates a session (which runs the
  * sandbox self-test in lib/builtin-extensions.ts) and reads the verdict from
- * `GET /api/mcp`, and fails on any "Cannot find module" in the server log.
+ * `GET /api/mcp`, and fails on any "Cannot find module" in the server log. The
+ * same answer must report MCP available: its SDK internals load by file path.
  *
  * It also imports pi-ai's Amazon Bedrock implementation from the staged tree
  * with the bundled Node. pi-ai reaches it through a variable specifier, so the
@@ -38,7 +39,7 @@ const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const resourcesDir = join(rootDir, "src-tauri", "resources");
 const serverDir = join(resourcesDir, "server");
 
-const NODE_CANDIDATES = [
+export const NODE_CANDIDATES = [
   join(resourcesDir, "Pi Agent Server.app", "Contents", "MacOS", "node"),
   join(resourcesDir, "node", "node"),
   join(resourcesDir, "node", "node.exe"),
@@ -52,7 +53,7 @@ function fail(message) {
   process.exitCode = 1;
 }
 
-function freePort() {
+export function freePort() {
   return new Promise((resolve, reject) => {
     const probe = createServer();
     probe.once("error", reject);
@@ -74,7 +75,7 @@ export function findKey(value, key) {
   return undefined;
 }
 
-async function waitForServer(baseUrl, child) {
+export async function waitForServer(baseUrl, child) {
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`the server exited early (code ${child.exitCode})`);
@@ -174,8 +175,19 @@ async function main() {
       fail(`GET /api/mcp failed (HTTP ${overview.status}): ${await overview.text()}`);
       return;
     }
-    const sandbox = findKey(await overview.json(), "sandbox");
+    const overviewBody = await overview.json();
+    const sandbox = findKey(overviewBody, "sandbox");
     console.log(`sandbox: ${JSON.stringify(sandbox)}`);
+    // MCP loads SDK internals by path, or from the bundle's chunks when the
+    // staged SDK runs from dist/bundle (scripts/sdk-bundle.mjs); a miss turns
+    // MCP off with a reason instead of failing anything else.
+    const mcp = overviewBody?.mcp;
+    console.log(`mcp: ${JSON.stringify(mcp)}`);
+    if (mcp?.available !== true) {
+      fail(`MCP is not available in the packaged server: ${JSON.stringify(mcp)}`);
+      console.error(`--- server log (tail) ---\n${logTail()}`);
+      return;
+    }
 
     const resolutionErrors = [...new Set(logChunks.join("").match(/(?:Cannot find module|ERR_MODULE_NOT_FOUND)[^\n]*/g) ?? [])];
     if (sandbox?.state === "available" && resolutionErrors.length === 0) {

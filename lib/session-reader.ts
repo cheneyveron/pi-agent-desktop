@@ -1,14 +1,15 @@
 import {
+  CURRENT_SESSION_VERSION,
   SessionManager,
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import { closeSync, type Dirent, fstatSync, openSync, readSync, statSync } from "fs";
-import { readdir } from "fs/promises";
+import { open, readdir } from "fs/promises";
 import { isAbsolute, join, normalize as normalizePath, relative, resolve as resolvePath, sep } from "path";
 import type { AgentMessage, ImageContent, SessionEntry, SessionHeader, SessionInfo, SessionContext } from "./types";
 import { normalizeToolCalls } from "./normalize";
 import { withoutMessageSignatures } from "./message-signatures";
-import { getThinkingPreview, isMessageGroupAnchor } from "./message-display";
+import { getThinkingPreview, getTurnAnchors, type TurnAnchorMessage } from "./message-display";
 import { projectIdentityKey } from "./project-identity";
 import { sessionPathKey } from "./session-path";
 import { skillExpansionToCommand } from "./slash-display";
@@ -29,6 +30,9 @@ const SESSION_RELATION_MAX_LINES = 2;
 const SESSION_RESULT_MAX_BYTES = 256 * 1024;
 // Bounded probe for the newest entry id; never reads a whole session file.
 const SESSION_TAIL_PROBE_MAX_BYTES = 64 * 1024;
+// A single entry can be far larger than the first probe (a tool result, an
+// inline image). The window grows until it holds a whole entry, up to this.
+const SESSION_TAIL_PROBE_CEILING_BYTES = 64 * 1024 * 1024;
 
 function readBoundedLines(filePath: string, maxBytes: number, maxLines: number): string[] {
   const fd = openSync(filePath, "r");
@@ -129,18 +133,23 @@ function readEntryId(line: string): string | undefined {
  */
 export function readLatestSessionEntryId(filePath: string | undefined): string | undefined {
   if (!filePath) return undefined;
-  let lines: string[];
-  try {
-    lines = readBoundedTailLines(filePath, SESSION_TAIL_PROBE_MAX_BYTES);
-  } catch {
-    return undefined;
+  for (let maxBytes = SESSION_TAIL_PROBE_MAX_BYTES; ; maxBytes *= 4) {
+    let lines: string[];
+    let fileSize: number;
+    try {
+      fileSize = statSync(filePath).size;
+      lines = readBoundedTailLines(filePath, maxBytes);
+    } catch {
+      return undefined;
+    }
+    // Walk backwards so a torn trailing line falls back to the previous entry.
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const entryId = readEntryId(lines[index]);
+      if (entryId) return entryId;
+    }
+    // The window held no whole entry: the last one is larger than it.
+    if (maxBytes >= fileSize || maxBytes >= SESSION_TAIL_PROBE_CEILING_BYTES) return undefined;
   }
-  // Walk backwards so a torn trailing line falls back to the previous entry.
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const entryId = readEntryId(lines[index]);
-    if (entryId) return entryId;
-  }
-  return undefined;
 }
 
 function readSessionRelationEntries(filePath: string): SessionEntry[] {
@@ -572,9 +581,9 @@ function slimCachedEntries(sm: SessionManager): boolean {
   let slimmed = false;
   for (const entry of sm.getEntries()) {
     if (entry.type !== "message") continue;
-    const message = entry.message as unknown as { role?: unknown; details?: unknown };
+    const message = entry.message as unknown as { role?: unknown; toolName?: unknown; details?: unknown };
     if (message.role !== "toolResult" || message.details === undefined) continue;
-    const projected = projectToolResultDetails(message.details);
+    const projected = projectToolResultDetails(message.details, message.toolName);
     if (projected === message.details) continue;
     if (projected === undefined) delete message.details;
     else message.details = projected;
@@ -726,6 +735,78 @@ export function getSessionEntries(filePath: string): SessionEntry[] {
   return entries as unknown as SessionEntry[];
 }
 
+const SESSION_ENTRY_SCAN_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * One entry of a session file by id, for routes that answer from a single entry (a deferred
+ * thinking block or tool-result image).
+ *
+ * A file the read-only cache can hold goes through it, as every other read does. A larger one
+ * is never cached, so opening it again for each lazy image re-parsed the whole file into the heap
+ * (#1812); it is scanned line by line instead and only a line that contains the id as a JSON
+ * string is parsed. A legacy file (header version below pi's current one) still goes through
+ * `SessionManager`, whose migration gives entries their ids and rewrites the file.
+ */
+export async function readSessionEntry(filePath: string, entryId: string): Promise<SessionEntry | undefined> {
+  if (!entryId) return undefined;
+  const stats = sessionFileStats(filePath);
+  if (stats === null || stats.bytes <= SM_CACHE_LIMITS.maxFileBytes) {
+    return openSessionManager(filePath).getEntry(entryId) as SessionEntry | undefined;
+  }
+  const header = readSessionHeader(filePath);
+  if (!header || (header.version ?? 1) < CURRENT_SESSION_VERSION) {
+    return openSessionManager(filePath).getEntry(entryId) as SessionEntry | undefined;
+  }
+  return scanSessionEntry(filePath, entryId);
+}
+
+async function scanSessionEntry(filePath: string, entryId: string): Promise<SessionEntry | undefined> {
+  // pi writes each entry with JSON.stringify, so its id appears as exactly this literal. Other
+  // lines may hold it too (a child's parentId, a label's targetId, text): the parse decides.
+  const needle = Buffer.from(JSON.stringify(entryId));
+  const handle = await open(filePath, "r");
+  try {
+    const chunk = Buffer.allocUnsafe(SESSION_ENTRY_SCAN_CHUNK_BYTES);
+    // Copies of the current line's earlier pieces when it spans reads (the next read reuses `chunk`).
+    let pending: Buffer[] = [];
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      const data = chunk.subarray(0, bytesRead);
+      let lineStart = 0;
+      for (let newline = data.indexOf(0x0a); newline !== -1; newline = data.indexOf(0x0a, lineStart)) {
+        const entry = matchSessionEntryLine(pending, data.subarray(lineStart, newline), needle, entryId);
+        if (entry) return entry;
+        pending = [];
+        lineStart = newline + 1;
+      }
+      if (lineStart < data.length) pending.push(Buffer.from(data.subarray(lineStart)));
+    }
+    return matchSessionEntryLine(pending, Buffer.alloc(0), needle, entryId);
+  } finally {
+    await handle.close();
+  }
+}
+
+function matchSessionEntryLine(
+  pending: readonly Buffer[],
+  rest: Buffer,
+  needle: Buffer,
+  entryId: string,
+): SessionEntry | undefined {
+  const line = pending.length === 0 ? rest : Buffer.concat([...pending, rest]);
+  if (line.indexOf(needle) === -1) return undefined;
+  try {
+    // Malformed lines are skipped, as pi's loader skips them.
+    const entry: unknown = JSON.parse(line.toString("utf8"));
+    return isRecord(entry) && entry.type !== "session" && entry.id === entryId
+      ? entry as unknown as SessionEntry
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getLatestModelChange(entries: SessionEntry[]): SessionContext["model"] {
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];
@@ -798,7 +879,7 @@ export function buildSessionContext(
     entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf, wholeTurns,
   );
   const hasMore = Boolean(tail && tail > 0 && sliced[0]?.parentId);
-  const turnsBefore = hasMore ? countTurnsBefore(entries, sliced[0]) : 0;
+  const turnsBefore = hasMore ? countTurnsBefore(entries, sliced) : 0;
 
   // Convert messages and their IDs together to keep fork/navigation targets aligned.
   const messages: AgentMessage[] = [];
@@ -822,10 +903,10 @@ export function buildSessionContext(
 }
 
 /**
- * The fields of entryToUiMessage()'s result that isMessageGroupAnchor() reads,
+ * The fields of entryToUiMessage()'s result that getTurnAnchors() reads,
  * without converting the entry's body.
  */
-function turnAnchorShape(entry: SessionEntry): Parameters<typeof isMessageGroupAnchor>[0] | null {
+function turnAnchorShape(entry: SessionEntry): TurnAnchorMessage | null {
   switch (entry.type) {
     case "message":
       return entry.message.role === "system" ? null : entry.message as AgentMessage;
@@ -841,19 +922,31 @@ function turnAnchorShape(entry: SessionEntry): Parameters<typeof isMessageGroupA
 }
 
 /**
- * Turns on the branch above `oldest`, the first entry of a page: the anchors
- * the chat would group by (#791). The minimap numbers loaded turns from it, so
- * a turn keeps its number as older pages load.
+ * Turns on the branch above a page (`page[0]` is its oldest entry): the anchors
+ * the chat would group by (#791), from getTurnAnchors() over the branch down to
+ * the page's end. The minimap numbers loaded turns from it, so a turn keeps its
+ * number as older pages load. An anchor at the page's start that only the reply
+ * above it makes one (an extension's message that opened a run) counts too:
+ * the chat has no reply above its first message, so it shows that turn as the
+ * page's leading segment, like a turn whose anchor is on the page above.
  */
-function countTurnsBefore(entries: SessionEntry[], oldest: SessionEntry): number {
+function countTurnsBefore(entries: SessionEntry[], page: SessionEntry[]): number {
   const byId = new Map<string, SessionEntry>();
   for (const e of entries) byId.set(e.id, e);
-  let turns = 0;
-  let current = oldest.parentId ? byId.get(oldest.parentId) : undefined;
+  const above: TurnAnchorMessage[] = [];
+  let current = page[0]?.parentId ? byId.get(page[0].parentId) : undefined;
   while (current) {
     const shape = turnAnchorShape(current);
-    if (shape && isMessageGroupAnchor(shape)) turns++;
+    if (shape) above.push(shape);
     current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  above.reverse();
+  const shown = page.map(turnAnchorShape).filter((shape): shape is TurnAnchorMessage => shape !== null);
+  const onBranch = getTurnAnchors([...above, ...shown]);
+  const onPage = getTurnAnchors(shown);
+  let turns = 0;
+  for (let idx = 0; idx < onBranch.length; idx++) {
+    if (onBranch[idx] && (idx < above.length || !onPage[idx - above.length])) turns++;
   }
   return turns;
 }

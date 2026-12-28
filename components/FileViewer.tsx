@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback, useMemo, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { createElement as renderSyntaxNode, type createElementProps } from "react-syntax-highlighter";
-// Registers the Prism languages highlightCodeLines tokenizes with.
-import "@/lib/syntax-highlighting";
+// From its own file: the package index also evaluates the full Prism build (lib/syntax-highlighting.ts).
+import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
+import type { createElementProps } from "react-syntax-highlighter";
+import { usePrismLanguage } from "@/hooks/usePrismLanguages";
+import { fileLanguage, prismLanguageName } from "@/lib/prism-languages";
 import { calmCodeTheme } from "@/lib/code-theme";
 import { highlightCodeLines, type CodeLine } from "@/lib/code-highlight";
 import { copiedCodeText } from "@/lib/code-copy";
@@ -23,7 +25,7 @@ import { injectSandboxedHtmlPolyfill } from "@/lib/html-sandbox-polyfill";
 import { HIDDEN_PAGE_GRACE_MS, usePageHiddenFor } from "@/hooks/usePageHidden";
 import { DelimitedTable } from "./DelimitedTable";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
-import { parsePdfPageFragment, resolveLocalFileHref, shouldOpenLocalFileInApp } from "@/lib/file-links";
+import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLineRange, type FileLinkTarget } from "@/lib/file-links";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import { markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
@@ -52,7 +54,7 @@ interface Props {
   filePath: string;
   cwd?: string;
   sourceSessionId?: string | null;
-  onOpenFile?: (filePath: string, page?: number) => void;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
   /** Insert this file's relative path into the chat input (@ mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
@@ -60,6 +62,8 @@ interface Props {
   initialDisplayMode?: DisplayMode;
   /** PDF page to open on first render (`#page=N` from a markdown link). */
   initialPage?: number;
+  /** Source lines to show and mark on first render (`:42`, `:10-20` from a link). */
+  initialLines?: FileLineRange;
   initialState?: FileViewerState;
   onStateChange?: (state: FileViewerState) => void;
   watchEnabled?: boolean;
@@ -67,7 +71,6 @@ interface Props {
 
 interface FileData {
   content: string;
-  language: string;
   size: number;
   nextOffset: number;
   truncated: boolean;
@@ -75,10 +78,10 @@ interface FileData {
   binary?: boolean;
 }
 
-const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
-  source: "Source",
-  preview: "Preview",
-  diff: "Diff",
+const DISPLAY_MODE_LABEL_KEYS: Record<DisplayMode, string> = {
+  source: "i18n.source",
+  preview: "i18n.preview",
+  diff: "i18n.diff",
 };
 
 const FILE_CODE_STYLE: CSSProperties = {
@@ -104,6 +107,33 @@ const FILE_LINE_NUMBER_STYLE: CSSProperties = {
   flexShrink: 0,
   verticalAlign: "top",
 };
+
+/** The class of a source row: a row among the lines a link pointed at is marked. */
+function sourceLineClassName(lineNumber: number, targetLines: FileLineRange | undefined): string {
+  return targetLines && lineNumber >= targetLines.start && lineNumber <= targetLines.end
+    ? "file-source-line is-link-target"
+    : "file-source-line";
+}
+
+/**
+ * Scroll the viewer's own box to a link's lines: a range that fits is centred,
+ * a longer one starts a line below the top. Never `scrollIntoView()`, which
+ * also scrolls the panel's `overflow: hidden` ancestors. False while the first
+ * line is not rendered (not loaded yet, or past the end of the file).
+ */
+function scrollToSourceLines(content: HTMLElement, lines: FileLineRange): boolean {
+  const row = (line: number) => content.querySelector<HTMLElement>(`.file-source-line[data-line-number="${line}"]`);
+  const first = row(lines.start);
+  if (!first) return false;
+  const last = row(lines.end) ?? first;
+  const box = content.getBoundingClientRect();
+  const top = first.getBoundingClientRect().top - box.top + content.scrollTop;
+  const height = last.getBoundingClientRect().bottom - box.top + content.scrollTop - top;
+  const room = content.clientHeight;
+  content.scrollTop = Math.max(0, height <= room ? top - (room - height) / 2 : top - first.offsetHeight);
+  content.scrollLeft = 0;
+  return true;
+}
 
 interface SelectedLineRange {
   startLine: number;
@@ -510,9 +540,12 @@ function DiffView({
   const rows = useMemo(() => diffRows(diff), [diff]);
   // Old and new lines are tokenized together, in diff order: a line keeps its
   // place in multi-line constructs as long as both sides agree on them.
+  // The language loads on demand (lib/prism-languages.ts): tokenize again once it is there.
+  const prismReady = usePrismLanguage(language, language !== "text");
   const tokens = useMemo(
-    () => highlightCodeLines(diff.map((line) => (line.type === "gap" ? "" : line.text)).join("\n"), language),
-    [diff, language],
+    () => highlightCodeLines(diff.map((line) => (line.type === "gap" ? "" : line.text)).join("\n"), prismLanguageName(language)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [diff, language, prismReady],
   );
 
   const estimateRowHeight = useCallback(
@@ -1187,6 +1220,7 @@ export function FileViewer({
   initialDisplayMode,
   initialState,
   initialPage,
+  initialLines,
   onStateChange,
   watchEnabled: watchRequested = true,
 }: Props) {
@@ -1207,7 +1241,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} onStateChange={onStateChange} watchEnabled={watchEnabled} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialLines={initialLines} initialState={initialState} onStateChange={onStateChange} watchEnabled={watchEnabled} />;
 }
 
 function TextFileViewer({
@@ -1219,6 +1253,7 @@ function TextFileViewer({
   onAtMention,
   gitRefreshKey,
   initialDisplayMode,
+  initialLines,
   initialState,
   onStateChange,
   watchEnabled = true,
@@ -1257,6 +1292,10 @@ function TextFileViewer({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const autoDiffAppliedRef = useRef(false);
   const scrollRestorePendingRef = useRef(true);
+  // The lines a link opened this viewer at, kept for its life: the tab forgets
+  // them once the viewer reports its state, so a later remount restores the
+  // reader's own scroll instead of jumping back.
+  const [targetLines] = useState(initialLines);
   const viewerStateRef = useRef<FileViewerState>({
     displayMode: requestedInitialDisplayMode,
     wrapLines: initialWrapLines,
@@ -1474,20 +1513,25 @@ function TextFileViewer({
     }
   }, [requestedInitialDisplayMode, hasGitDiff, updateDisplayMode]);
 
+  // The file's own path names its language (lib/prism-languages.ts); the files
+  // API sends none, so code fences and this view share one table (#307).
+  const language = data ? fileLanguage(filePath) : "text";
+
   const markdownPreview = useMemo(
-    () => (data?.language === "markdown" ? normalizeDisplayMath(data.content) : ""),
-    [data],
+    () => (data && language === "markdown" ? normalizeDisplayMath(data.content) : ""),
+    [data, language],
   );
 
   const frontmatter = useMemo(
-    () => (data?.language === "markdown" ? parseFrontmatter(data.content) : null),
-    [data],
+    () => (data && language === "markdown" ? parseFrontmatter(data.content) : null),
+    [data, language],
   );
 
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
-  const language = data?.language ?? "text";
   const isBinary = data?.binary === true;
+  // Plain text needs no Prism language; any other file loads its own once.
+  const prismReady = usePrismLanguage(language, Boolean(data) && !isBinary && language !== "text");
   const isDelimitedTable = !isBinary && isDelimitedTablePath(filePath);
   const isHtml = !isBinary && language === "html";
   const isMarkdown = !isBinary && language === "markdown";
@@ -1513,15 +1557,17 @@ function TextFileViewer({
   const showsSource = effectiveDisplayMode === "source" || (effectiveDisplayMode === "diff" && !hasGitDiff);
   const syntaxStylesheet = calmCodeTheme;
   // Tokenized once per load; the virtualized list renders only the rows on screen.
+  // prismReady tokenizes again once the file's language has loaded.
   const sourceTokens = useMemo(
-    () => (showsSource ? highlightCodeLines(viewerContent, language) : null),
-    [language, showsSource, viewerContent],
+    () => (showsSource ? highlightCodeLines(viewerContent, prismLanguageName(language)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [language, prismReady, showsSource, viewerContent],
   );
   const renderSourceRow = useCallback((lineIndex: number) => {
     const tokens = sourceTokens?.[lineIndex];
     return (
       <span
-        className="file-source-line"
+        className={sourceLineClassName(lineIndex + 1, targetLines)}
         data-line-number={lineIndex + 1}
         key={lineIndex}
         style={SOURCE_LINE_STYLE}
@@ -1537,7 +1583,7 @@ function TextFileViewer({
         </span>
       </span>
     );
-  }, [sourceLines, sourceTokens, syntaxStylesheet, wrapLines]);
+  }, [sourceLines, sourceTokens, syntaxStylesheet, targetLines, wrapLines]);
 
   useEffect(() => {
     const updateSelectedLineRange = () => {
@@ -1610,19 +1656,55 @@ function TextFileViewer({
     const content = contentRef.current;
     if (!content) return;
 
+    if (targetLines && effectiveDisplayMode === "source" && !isBinary) {
+      if (scrollToSourceLines(content, targetLines)) {
+        scrollRestorePendingRef.current = false;
+        return;
+      }
+      if (targetLines.start <= sourceLines.length) {
+        // The line is loaded but the virtualized list has not mounted its row:
+        // go to where the row is estimated to be, then finish with the exact
+        // scroll once the list has rendered around it.
+        content.scrollTop = Math.max(0, (targetLines.start - 1) * CODE_ROW_HEIGHT - content.clientHeight / 2);
+        content.scrollLeft = 0;
+        let frames = 0;
+        let frame = requestAnimationFrame(function settle() {
+          if (scrollToSourceLines(content, targetLines) || ++frames >= 12) {
+            scrollRestorePendingRef.current = false;
+            return;
+          }
+          frame = requestAnimationFrame(settle);
+        });
+        return () => cancelAnimationFrame(frame);
+      }
+      if (data?.truncated) return;
+    }
+
     content.scrollTop = viewerStateRef.current.scrollTop;
     content.scrollLeft = viewerStateRef.current.scrollLeft;
     scrollRestorePendingRef.current = false;
   }, [
     data?.content,
+    data?.truncated,
     displayMode,
+    effectiveDisplayMode,
     error,
     gitDiffResolved,
     hasGitDiff,
+    isBinary,
     isDeletedDiff,
     loading,
     requestedInitialDisplayMode,
+    sourceLines.length,
+    targetLines,
   ]);
+
+  const targetLineLoaded = !targetLines || !data?.truncated || sourceLines.length > targetLines.start;
+  useEffect(() => {
+    if (targetLineLoaded || error || !scrollRestorePendingRef.current || loadingMore || !data?.truncated) return;
+    setLoadingMore(true);
+    void fetchContent(filePath, data.nextOffset).finally(() => setLoadingMore(false));
+  }, [data, error, fetchContent, filePath, loadingMore, targetLineLoaded]);
 
   if (loading || (requestedInitialDisplayMode === "diff" && gitDiffLoading && !data)) {
     return (
@@ -1704,7 +1786,7 @@ function TextFileViewer({
                     aria-pressed={active}
                     className="file-viewer-mode-button"
                   >
-                    {DISPLAY_MODE_LABELS[mode]}
+                    {t(DISPLAY_MODE_LABEL_KEYS[mode])}
                   </button>
                 );
               })}
@@ -1904,7 +1986,7 @@ function TextFileViewer({
                 a({ href, children, ...props }) {
                   delete props.node;
                   const linkedFile = onOpenFile
-                    ? resolveLocalFileHref(href, markdownDirectory, cwd ?? markdownDirectory)
+                    ? resolveLocalFileLink(href, markdownDirectory, cwd ?? markdownDirectory)
                     : null;
                   if (!linkedFile || !onOpenFile) {
                     return <a href={href} {...props}>{children}</a>;
@@ -1913,7 +1995,7 @@ function TextFileViewer({
                   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
                     if (!shouldOpenLocalFileInApp(event)) return;
                     event.preventDefault();
-                    onOpenFile(linkedFile, parsePdfPageFragment(href) ?? undefined);
+                    onOpenFile(linkedFile.path, linkedFile.target);
                   };
 
                   return <a href={href} {...props} onClick={handleClick}>{children}</a>;

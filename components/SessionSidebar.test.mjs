@@ -120,6 +120,16 @@ test("offers the downstream context-menu hook only on a normal session row", () 
   );
 });
 
+test("right-clicking a session opens its own menu whenever no native one is shown", () => {
+  const handler = sessionItemSource.slice(sessionItemSource.indexOf("const handleContextMenu"), sessionItemSource.indexOf("const toggleMenu"));
+  assert.match(handler, /if \(session\.transient\) return;/);
+  assert.doesNotMatch(handler, /isTauriDesktop\(\)/);
+  // The fork's row menu has its own entries; openSessionMenu tries the native menu, then the DOM one.
+  assert.match(handler, /openSessionMenu\(\s*\{ x: e\.clientX, y: e\.clientY \}/);
+  const open = sessionItemSource.slice(sessionItemSource.indexOf("const openSessionMenu"), sessionItemSource.indexOf("const handleContextMenu"));
+  assert.match(open, /if \(canUseNativeMenu\(\)\) \{\s*void showNativeSessionMenu\(point\)\.then\(\(shown\) => \{\s*if \(!shown\) openDomMenu\(\);\s*\}\);\s*\} else \{\s*openDomMenu\(\);/);
+});
+
 test("lifecycle refreshes bypass the cache while cross-window polling reuses it", () => {
   assert.match(source, /function sessionListUrl\(summary: boolean, force: boolean\)/);
   assert.match(source, /if \(summary\) return "\/api\/sessions\?summary=1"/);
@@ -308,7 +318,7 @@ test("a chat's row menu can continue it in a project", () => {
   assert.match(source, /t\("sidebar\.continueInProject"\)/);
   assert.match(source, /\/continue-in-project`/);
   // The picker reuses the project picker and never offers the chat workspace itself.
-  assert.match(source, /\{continueChat && \(/);
+  assert.match(source, /\{continueChat && \(\s*<DirectoryPicker/);
 });
 
 test("a chat cwd skips worktree lookup and stays out of project pickers", () => {
@@ -491,4 +501,13 @@ test("a project session's row menus offer Fork, which opens the copy (S4)", () =
   assert.match(source, /onFork=\{depth === 0 \? onFork : undefined\}/);
   assert.match(sessionItemSource, /\.\.\.\(onFork \? \[\{ label: t\("sidebar\.fork"\), onSelect: \(\) => onFork\(session\) \}\] : \[\]\),/);
   assert.match(sessionItemSource, /onClick=\{\(\) => \{ setMenuOpen\(false\); onFork\(session\); \}\}/);
+});
+
+test("the project order is the server's, never localStorage, and dragging stays inside a band", async () => {
+  const sidebar = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
+  const prefs = await readFile(new URL("../lib/app-prefs.ts", import.meta.url), "utf8");
+  assert.match(sidebar, /sessionUi\.state\.projectOrder,/);
+  assert.match(sidebar, /pinnedProjects\.has\(root\) === pinnedProjects\.has\(source\)/);
+  assert.doesNotMatch(sidebar, /APP_PREF_KEYS\.projectOrder/);
+  assert.doesNotMatch(prefs, /projectOrder/);
 });

@@ -11,7 +11,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, canClearBuiltinCommandInput, canRestoreUserMessage, canRunBuiltinSlashCommandWhileStreaming, compressImageFile, cycleListIndex, filterModelOptions, getTopbarBoundary, getUpwardMenuMaxHeight, getUserMessageText, getUserMessageDraftImages, isExactSlashCommand, modelSupportsImageInput, replaceLinksWithMarkdown, shouldCompressImageFile, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter} = await jiti.import("./ChatInput.tsx");
+const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, canClearBuiltinCommandInput, canRestoreUserMessage, canRunBuiltinSlashCommandWhileStreaming, compressImageFile, cycleListIndex, filterModelOptions, getTopbarBoundary, getUpwardMenuMaxHeight, getUserMessageText, getUserMessageDraftImages, isExactSlashCommand, modelSupportsImageInput, replaceLinksWithMarkdown, shouldCompressImageFile, offersBuiltinSlashCommandWhileStreaming, readAttachedImages, submitsSlashCommandOnEnter} = await jiti.import("./ChatInput.tsx");
 
 const { isBareMcpCommand } = await jiti.import("@/lib/mcp-command.ts");
 const { composeMessageWithAttachedFiles } = await jiti.import("@/lib/chat-attachments.ts");
@@ -150,6 +150,10 @@ test("follow-up shortcuts preserve newline, IME, mobile and completion behavior"
     ["Ctrl+Enter mode: Enter completes an exact slash command instead of sending it", {}, { enterSendMode: "ctrlEnter", isStreaming: false, slashMenuOpen: true, slashQuery: "copy", value: "/copy", displayedSlashCommands: [{ name: "copy", source: "builtin" }] }, "slash"],
     ["Ctrl+Enter mode: Ctrl+Enter sends an exact slash command", { ctrlKey: true }, { enterSendMode: "ctrlEnter", isStreaming: false, slashMenuOpen: true, slashQuery: "copy", value: "/copy", displayedSlashCommands: [{ name: "copy", source: "builtin" }] }, "send"],
     ["mobile ignores Ctrl+Enter mode for plain Enter", {}, { enterSendMode: "ctrlEnter", isMobile: true }, "native"],
+    // An extension's dialog hides the menus (#1678): Enter must not pick from one the user cannot see.
+    ["an open extension dialog hides slash completion", {}, { isStreaming: false, extensionUiOpen: true, slashMenuOpen: true, slashQuery: "help" }, "send"],
+    ["an open extension dialog hides file completion", {}, { isStreaming: false, extensionUiOpen: true, atMenuOpen: true, atQuery: {} }, "send"],
+    ["an open extension dialog hides history selection", {}, { isStreaming: false, extensionUiOpen: true, historyMenuOpen: true }, "send"],
   ];
   for (const [name, keys, state, expected] of cases) {
     let action = "native";
@@ -158,6 +162,7 @@ test("follow-up shortcuts preserve newline, IME, mobile and completion behavior"
       COMPOSITION_END_ENTER_GRACE_MS: 100,
       isMobile: false, isStreaming: true, enterSendMode: "enter",
       isComposingRef: { current: false }, lastCompositionEndAtRef: { current: 0 },
+      extensionUiOpen: false,
       historyMenuOpen: false, inputHistory: ["previous"], historyActiveIndex: 0,
       slashMenuOpen: false, slashQuery: null, displayedSlashCommands: [{}], slashActiveIndex: 0,
       atMenuOpen: false, atQuery: null, atMatches: [{}], atActiveIndex: 0,
@@ -199,6 +204,7 @@ test("file mention arrows wrap around the match list", () => {
       COMPOSITION_END_ENTER_GRACE_MS: 100,
       isMobile: false, isStreaming: false, enterSendMode: "enter",
       isComposingRef: { current: false }, lastCompositionEndAtRef: { current: 0 },
+      extensionUiOpen: false,
       historyMenuOpen: false, inputHistory: [], historyActiveIndex: 0,
       slashMenuOpen: false, slashQuery: null, displayedSlashCommands: [], slashActiveIndex: 0,
       atMenuOpen: true, atQuery: {}, atMatches: Array.from({ length }, () => ({})), atActiveIndex,
@@ -480,7 +486,7 @@ test("an upward menu never opens underneath the app topbar (#63)", () => {
 
 test("file mention menu applies the measured upward height cap", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("{atMenuOpen && atQuery !== null && (() => {");
+  const start = source.indexOf("{atMenuOpen && atQuery !== null && !extensionUiOpen && (() => {");
   assert.notEqual(start, -1);
   const block = source.slice(start, start + 4000);
   assert.match(block, /ref=\{atMenuRef\}/);
@@ -550,6 +556,27 @@ test("compresses large images while preserving small images and GIFs", async () 
   }
 });
 
+test("an image that cannot be read is named and leaves the others attached", async () => {
+  const original = globalThis.FileReader;
+  globalThis.FileReader = class {
+    readAsDataURL(file) {
+      // What a browser gives for an empty file: a data URL with nothing after the prefix.
+      this.result = file.size === 0 ? "data:" : "data:image/png;base64,OK";
+      this.onload();
+    }
+  };
+  try {
+    const good = new File(["x"], "good.png", { type: "image/png" });
+    const empty = new File([], "empty.png", { type: "image/png" });
+    const { images, unreadable } = await readAttachedImages([empty, good]);
+    assert.deepEqual(images.map((image) => image.data), ["OK"]);
+    assert.deepEqual(unreadable, ["empty.png"]);
+    images.forEach((image) => URL.revokeObjectURL(image.previewUrl));
+  } finally {
+    globalThis.FileReader = original;
+  }
+});
+
 test("recognizes exact slash commands for one-Enter submission", () => {
   const builtin = { name: "copy", description: "", source: "builtin" };
   assert.equal(isExactSlashCommand("/copy", builtin), true);
@@ -578,7 +605,7 @@ test("locks built-in command submission until it settles", async () => {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText).runInNewContext({
     attachedImages: [],
-    attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
+    attachedFilesRef: { current: [] }, isReadingDocuments: () => false, composeMessageWithAttachedFiles,
     attachedImagesRef: { current: [] },
     builtinCommandPendingRef: { current: false },
     canClearBuiltinCommandInput,
@@ -658,7 +685,7 @@ test("while a run streams, a bare /mcp opens Settings or is queued as before", a
     const calls = { builtin: [], prompts: [], cleared: 0 };
     const sendQueued = chatInputCallback("sendQueued", {
       value,
-      attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
+      attachedFilesRef: { current: [] }, isReadingDocuments: () => false, composeMessageWithAttachedFiles,
       attachedImages: images,
       onAudioUnlock() {},
       clearInput() { calls.cleared += 1; },
@@ -695,7 +722,7 @@ test("handleSend lets a handled /mcp through while streaming and sends an unowne
     const calls = { builtin: [], sent: [] };
     const handleSend = chatInputCallback("handleSend", {
       value,
-      attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
+      attachedFilesRef: { current: [] }, isReadingDocuments: () => false, composeMessageWithAttachedFiles,
       attachedImages: [],
       onAudioUnlock() {},
       isStreaming,
@@ -936,13 +963,13 @@ test("handleSend sends exactly once and routes builtin commands through the pend
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText);
 
-  function run({ value = "hello", attachedImages = [], builtinHandled = false, resolved = null, workspaceUnavailable = null }) {
+  function run({ value = "hello", attachedImages = [], builtinHandled = false, resolved = null, workspaceUnavailable = null, reading = false }) {
     let sends = 0;
     let cleared = 0;
     let builtinCalls = 0;
     const handler = script.runInNewContext({
       value, attachedImages, isStreaming: false, workspaceUnavailable,
-      attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
+      attachedFilesRef: { current: [] }, isReadingDocuments: () => reading, composeMessageWithAttachedFiles,
       onAudioUnlock() {},
       runBuiltinCommand: async () => {
         builtinCalls += 1;
@@ -968,6 +995,10 @@ test("handleSend sends exactly once and routes builtin commands through the pend
   assert.equal(mentioned.sends, 1);
   assert.equal(mentioned.sent.message, "see /path/to/abc123.jsonl");
 
+  // A document still being read holds the message back, and the draft with it.
+  const early = await run({ value: "summarise it", reading: true });
+  assert.deepEqual([early.sends, early.cleared, early.builtinCalls], [0, 0, 0]);
+
   // Handled builtin command stops before onSend; unhandled falls through.
   const builtin = await run({ value: "/compact", builtinHandled: true });
   assert.equal(builtin.builtinCalls, 1);
@@ -985,10 +1016,20 @@ test("handleSend sends exactly once and routes builtin commands through the pend
   assert.equal(local.builtinCalls, 1);
 });
 
+test("a composer without any model says so and offers to connect one", () => {
+  const render = (props) => renderWithI18n(React.createElement(ChatInput, { onSend() {}, onAbort() {}, onModelChange() {}, isStreaming: false, ...props }));
+  const model = { provider: "unknown", modelId: "unknown" };
+  const html = render({ onConnectModel() {}, model });
+  assert.match(html, /class="connect-model-banner"[\s\S]*Connect a model/);
+  assert.doesNotMatch(html, />unknown</, "pi's placeholder model is not offered as a choice");
+  assert.doesNotMatch(render({}), /connect-model-banner/);
+  assert.doesNotMatch(render({ onConnectModel() {}, modelError: "bad json" }), /connect-model-banner/);
+});
+
 test("a missing workspace replaces the model error and disables Send", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  assert.match(source, /workspaceUnavailable\s*\?\s*<WorkspaceUnavailableBanner[\s\S]*?:\s*<ModelErrorBanner error=\{modelError\} \/>/);
-  assert.match(source, /const canSend = canQueueStreamingMessage && !workspaceUnavailable;/);
+  assert.match(source, /workspaceUnavailable\s*\?\s*<WorkspaceUnavailableBanner[\s\S]*?:\s*modelError\s*\?\s*<ModelErrorBanner error=\{modelError\} \/>/);
+  assert.match(source, /const canSend = canQueueStreamingMessage && !workspaceUnavailable && readingHere\.length === 0;/);
   assert.match(source, /disabled=\{!showStop && \(!canSend/);
 });
 
@@ -1080,7 +1121,7 @@ test("reference submission is single-flight and preserves newer drafts", async (
       draftKey: "a", draftKeyRef: { current: "a" },
       submissionPendingRef: { current: false }, submissionGenerationRef: { current: 0 },
       attachmentClearVersionRef: { current: 0 }, valueRef: { current: "original" },
-      attachedImagesRef: { current: images }, attachedFilesRef: { current: files },
+      attachedImagesRef: { current: images }, attachedFilesRef: { current: files }, isReadingDocuments: () => false,
       sessionMentionTargetsRef: { current: new Map([["target", "original-id"]]) },
       composeMessageWithAttachedFiles: (text, attachments) => `${text}:${attachments[0]?.text ?? ""}`,
       async resolveSessionReferences(text, targets) { await pending; return `${text}:${targets.get("target")}`; },
@@ -1161,4 +1202,11 @@ test("reference submission is single-flight and preserves newer drafts", async (
   failed.state.resolveSessionReferences = async () => "ok";
   await chatInputCallback("submitResolvedMessage", failed.state)("x", failed.images, text => failed.sent.push(text));
   assert.equal(failed.sent.length, 1);
+});
+
+test("the draft takes its text's direction (#1895)", () => {
+  // `dir="auto"`: a Persian or Arabic draft aligns and punctuates from the right,
+  // an English one as before.
+  const html = renderWithI18n(React.createElement(ChatInput, { onSend() {}, onAbort() {} }));
+  assert.match(html, /<textarea[^>]*\bdir="auto"/);
 });

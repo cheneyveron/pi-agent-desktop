@@ -99,7 +99,9 @@ registers the servers it wants through the public `pi.registerMcpServer()` /
   run has an abort signal: Stop ends the wait and rejects the message unsent,
   which returns it to the composer. A server that outlasts one full wait is
   not waited for again, and a failed server whose entry is unchanged is not
-  retried; only the extension's own reconnects change its state. A change
+  retried by a prompt; only the extension's own reconnects change its state,
+  and a Test of that entry in Settings that connects, after which a session
+  holding it as failed registers it again. A change
   therefore reaches every open session on its next message, including changes
   made outside Pi Web (`pi mcp add`, a manual edit, `git pull`), and there is
   no Reload button. A sign-in made elsewhere needs no re-registration: at the
@@ -287,15 +289,16 @@ The pane also edits two global `codemode` settings through the same route
 and lock, and names a trusted project whose settings set their own. An
 earlier version of this decision kept both file-only.
 
-- `codemode.inlineBudget`, the estimated tokens the `codemode` description
-  may spend declaring tools (pi's default 3000). One server with many tools
-  fills that budget, so it is the setting that decides what an MCP server
-  costs every request.
+- `codemode.inlineBudget`, the estimated tokens the prompt's `codemode`
+  section (the tool's description before pi 1.9) may spend declaring tools
+  (pi's default 0 since 1.9, 3000 before). One server with many tools fills
+  that budget, so it is the setting that decides what an MCP server costs
+  every request.
 - `codemode.mode`, the **Built-in tools** switch: `on` (pi's default, which
   the switch writes by removing the key) keeps the active built-in and
   extension tools declared while Code mode is on; `only` leaves their
-  declarations out of requests and lists them in the `codemode` description,
-  within the same budget, so the model calls them from scripts. It decides
+  declarations out of requests and lists them in that section, whatever the
+  budget, so the model calls them from scripts. It decides
   how a session reaches its own tools, not which tools it has: a preset
   still bounds them, since a `direct` tool is callable only while active.
 

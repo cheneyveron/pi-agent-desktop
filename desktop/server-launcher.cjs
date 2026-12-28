@@ -2,6 +2,15 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("node:fs");
+
+// Wait for the Windows host to assign us to its kill-on-close job before
+// loading the server or starting subprocesses. EOF means the host went away.
+if (process.platform === "win32" && process.env.PI_DESKTOP_WAIT_FOR_JOB === "1") {
+  delete process.env.PI_DESKTOP_WAIT_FOR_JOB;
+  const ready = Buffer.alloc(1);
+  if (fs.readSync(0, ready, 0, 1, null) !== 1 || ready[0] !== 1) process.exit(1);
+}
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("node:path");
 
@@ -42,12 +51,14 @@ try {
 // Proxy-bypass guard. Next skips middleware (proxy.ts: the password gate and
 // the Host/Origin/Fetch-Metadata checks) for any request whose
 // `x-prerender-revalidate` header equals the build's `previewModeId`, which sits
-// in `.next-desktop/prerender-manifest.json` — the same value in every copy of
+// in `.next-desktop/server/preview-props.json` and `prerender-manifest.json` — the same value in every copy of
 // a release, readable by anyone who downloads the installer. Two layers close
 // it: the header is stripped from every request before Next sees it (the app
-// never uses on-demand revalidation), and the preview secrets are rewritten
-// with fresh random values on each start so the shipped ones are worthless
-// even if the strip is ever bypassed. Installed before the startup-timing hook
+// never uses on-demand revalidation), and Next is handed fresh random preview
+// secrets on each start so the shipped ones are worthless even if the strip is
+// ever bypassed. The fresh ones exist only in this process: rewriting the files
+// would break the macOS bundle's signature, and fails where the app is installed
+// read-only. Installed before the startup-timing hook
 // below so that hook, when it unwraps itself, restores this one.
 const PRERENDER_REVALIDATE_HEADERS = ["x-prerender-revalidate", "x-prerender-revalidate-if-generated"];
 {
@@ -69,28 +80,44 @@ try {
   const crypto = require("node:crypto");
   const nextDir = path.join(__dirname, ".next-desktop");
   const manifestPath = path.join(nextDir, "prerender-manifest.json");
+  // Since Next 16.4 the running server reads this copy, not the manifest's.
+  const propsPath = path.join(nextDir, "server", "preview-props.json");
+  const secrets = {
+    // Lengths mirror what Next generates at build time.
+    previewModeId: crypto.randomBytes(16).toString("hex"),
+    previewModeSigningKey: crypto.randomBytes(32).toString("hex"),
+    previewModeEncryptionKey: crypto.randomBytes(32).toString("hex"),
+  };
+  const replaced = new Map();
+  if (fs.existsSync(propsPath)) {
+    replaced.set(propsPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(propsPath, "utf8")), ...secrets }));
+  }
   if (fs.existsSync(manifestPath)) {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     if (!manifest || typeof manifest.preview !== "object" || manifest.preview === null) {
       throw new Error("prerender-manifest.json has no preview block");
     }
-    manifest.preview = {
-      ...manifest.preview,
-      // Lengths mirror what Next generates at build time.
-      previewModeId: crypto.randomBytes(16).toString("hex"),
-      previewModeSigningKey: crypto.randomBytes(32).toString("hex"),
-      previewModeEncryptionKey: crypto.randomBytes(32).toString("hex"),
-    };
-    // Temp file + rename so the server never reads a half-written manifest.
-    const tempPath = `${manifestPath}.${process.pid}.tmp`;
-    try {
-      fs.writeFileSync(tempPath, JSON.stringify(manifest));
-      fs.renameSync(tempPath, manifestPath);
-    } catch (writeError) {
-      fs.rmSync(tempPath, { force: true });
-      throw writeError;
-    }
+    manifest.preview = { ...manifest.preview, ...secrets };
+    replaced.set(manifestPath, JSON.stringify(manifest));
   }
+  // Next reads both files whole, through these two functions: loadManifest() uses
+  // readFileSync, the router's filesystem check fs/promises.
+  const contentFor = (file, options) => {
+    const content = typeof file === "string" ? replaced.get(path.resolve(file)) : undefined;
+    if (content === undefined) return undefined;
+    const encoding = typeof options === "string" ? options : options?.encoding;
+    return encoding ? Buffer.from(content).toString(encoding) : Buffer.from(content);
+  };
+  const { readFileSync } = fs;
+  fs.readFileSync = function readFileSyncWithFreshSecrets(file, options) {
+    return contentFor(file, options) ?? readFileSync.call(this, file, options);
+  };
+  const { readFile } = fs.promises;
+  fs.promises.readFile = async function readFileWithFreshSecrets(file, options) {
+    return contentFor(file, options) ?? readFile.call(this, file, options);
+  };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require("node:module").syncBuiltinESMExports();
 } catch (rotateError) {
   // The header strip above still blocks the bypass; this only loses the second layer.
   console.error("[Pi Agent] could not rotate preview-mode secrets:", rotateError);
@@ -250,35 +277,19 @@ try {
   console.error("[Pi Agent] stale-dependency cleanup failed:", cleanupError);
 }
 
-// #149 self-heal: the packaged build ships no `route-cache`, but at runtime
-// Next promotes the build's prerendered page (`server/app/index.html`) into
-// `server/route-cache/` and from then on reads that copy first. The path holds
-// a route hash only — no build id — so after an overwrite install (which adds
-// files and never deletes any) the previous version's page keeps being served
-// while the version number and the new `app/index.html` are already current.
-// Tie the cache to the build: when BUILD_ID differs from the one recorded next
-// to it (or nothing was recorded yet, as on installs that predate this check),
-// drop the cache and record the new id. The marker is written only after the
-// delete succeeded, so a failure is retried on the next start.
+// #149 self-heal: Next reads `server/route-cache` before the build's own
+// prerendered pages, and its paths hold a route hash but no build id. Versions
+// up to 0.9.6 let Next write that cache at runtime, and an overwrite install
+// never deletes it, so the old page would keep being served under the new
+// version number. This build neither ships nor writes one (`isrFlushToDisk` in
+// next.config.ts), so any that exists is such a leftover.
 try {
   const nextDir = path.join(__dirname, ".next-desktop");
-  const buildIdPath = path.join(nextDir, "BUILD_ID");
-  if (fs.existsSync(buildIdPath)) {
-    const buildId = fs.readFileSync(buildIdPath, "utf8").trim();
-    const markerPath = path.join(nextDir, ".route-cache-build-id");
-    let recorded = null;
-    try {
-      recorded = fs.readFileSync(markerPath, "utf8").trim();
-    } catch {
-      // No marker yet.
-    }
-    if (buildId && recorded !== buildId) {
-      fs.rmSync(path.join(nextDir, "server", "route-cache"), { recursive: true, force: true });
-      fs.writeFileSync(markerPath, buildId);
-      console.error(
-        `[Pi Agent] cleared route cache for build ${buildId} (previous: ${recorded ?? "none"}; see issue #149)`,
-      );
-    }
+  const cacheDir = path.join(nextDir, "server", "route-cache");
+  if (fs.existsSync(cacheDir)) {
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+    fs.rmSync(path.join(nextDir, ".route-cache-build-id"), { force: true });
+    console.error("[Pi Agent] removed the page cache an earlier version left behind (see issue #149)");
   }
 } catch (cacheError) {
   // Cleanup must never keep the server from starting.

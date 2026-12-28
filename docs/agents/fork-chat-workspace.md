@@ -43,6 +43,9 @@ returned by `/api/sessions`.
   panel is theirs only as a viewer of their own folder (see "Files on this computer").
 - `AppShell` closes and suppresses project-only chrome while a chat is active.
   The window title and topbar subtitle never expose the hidden cwd.
+- The folder check places a path with `resolvePiToolPath()` (`lib/pi-tool-path.ts`), which mirrors
+  what pi's file tools open (`file://` URLs, a kept leading `@`, other spellings of a name). Any
+  difference is a way out of the folder; its test runs the real tools, so re-check it after an SDK bump.
 - `ChatInput` disables `@` file completions and hides `#` session mentions and `!`
   shell mode. The attach button and drops accept images, and text files as chips
   (below).
@@ -194,11 +197,50 @@ off (and the prompt says so) when `PI_WEB_HOSTNAME` is a non-loopback address
   readable even when named (`isSensitivePath`: `~/.ssh`, `~/.aws`, `~/.gnupg`,
   `.netrc`/`.npmrc`, Pi's own `*.json` settings and keys). A named path is read-only; writes
   stay in the folder.
+- **Added folders (read-only).** (`lib/chat-folders.ts`, `GET/POST
+  /api/sessions/[id]/chat-folders`) the user can open up to ten folders to one chat. `read`,
+  `read_document`, `grep`, `find` and `ls` work there; `write` and `edit` do not. The list is a
+  `pi-web:chat-folders` entry (newest wins) that names its session, so a fork or a copy starts
+  without it. The policy reads it on every call, so a change needs no restart and a removal
+  counts for the next call. Adding is local-only, removing is not; nothing applies on a
+  network-exposed server. Refused: disk roots, the home folder and anything above it, the agent
+  directory, hidden folders in home, `~/Library` (cloud drives excepted) and `AppData`. pi's
+  `grep` searches hidden files, so a recursive search can show a login kept inside an added
+  folder; only opening such a file by path is refused. The UI is `ChatFolderRows` in the run
+  menu and `useChatFolders`; a refusal that adding a folder would fix starts with
+  `CHAT_FOLDER_BLOCK_MARKER`, and the page then offers it above the composer.
+- **`read_document`** (`lib/chat-document-tool.ts`) reads a PDF, Excel or Word file under the
+  same path rules as `read`, with the attachment parser, and keeps the copy and its full text in
+  the chat's `attachments/`. Project sessions do not get it.
+- **Compare real paths with `realPathOf()`**, never plain `realpathSync`: on macOS and Windows
+  the plain call keeps the caller's letter case, and `~/library` is then not `~/Library`.
 - **Legacy chats only: `save_to_downloads`.** (`lib/chat-downloads-tool.ts`) a bare file name
   written into Downloads without replacing anything, up to 8 MB; its result renders as a
   `SavedFileCard` (kept so old transcripts still show the card) with "Show in folder"
   (`POST /api/chat-downloads/reveal`). It saves without asking (the old
   `chats.confirmSave` switch was removed). A chat with a folder does not get this tool.
+
+## Documents (PDF, Excel, Word)
+
+`lib/chat-documents.ts` (client-safe), `lib/chat-document-store.ts`, `lib/document-text.ts`,
+`bin/document-text.mjs`, `app/api/chat-attachments/documents/route.ts`.
+
+- **Parsing is a separate process.** `bin/document-text.mjs` runs under Node's `--permission`
+  (reads the app's packages and its input, writes only its output directory), without our
+  environment, with a 30 s deadline, a 512 MB heap and two at a time. Zip contents are counted
+  while inflating (200 MB). It is in `bin/` because npm publishes that directory; the desktop
+  build copies it with its packages, and `scripts/verify-packaged-documents.mjs` checks the result.
+- **Staged, then claimed.** A new chat has no folder when a file is attached, so the original
+  and its text wait in `<agent dir>/pi-web/attachment-staging/<key>/` (7 days) and
+  `claimChatDocuments()` copies them to `attachments/<key>/` in the chat's folder, both when a
+  message is queued and when it is prompted. A document that is gone refuses the message.
+- **The message is the record.** The key is read back from the header line of the
+  `<attached_file>` block, so queueing, restoring and steering need no extra field. Change
+  `chatDocumentBlockText()` and `chatDocumentKey()` together. `saveAttachedFilesToFolder()`
+  skips these blocks: it would write their text under the document's own name.
+- Text up to 32 KB goes into the message whole; a longer document shows 8 KB and the model
+  continues with `read` / `grep`. Legacy chats have no folder: whole (80 KB at most) or refused.
+- pdf.js needs its `cmaps/` for CJK files: without them the text is empty and nothing fails.
 
 ## Text attachments
 
@@ -207,10 +249,8 @@ each, 512 KB and five files per message, UTF-8 without NUL) becomes a chip in th
 and travels inside the message as an `<attached_file name="...">` block appended after the
 typed text, so the model always has it. `MessageView` renders those blocks as expandable
 chips (`AttachedFileList`), `attachmentAwareTitle()` keeps them out of session titles, and
-the session scanner uses it for `firstMessage`. Images keep their own path. A Word `.docx`
-is read as plain text by `POST /api/chat-attachments/extract` (mammoth, body-only, 10 MB in,
-the same 256 KB of text out) and then attached like any text file. PDF and other Office
-files are rejected with a message; a PDF needs a parser dependency.
+the session scanner uses it for `firstMessage`. Images keep their own path. PDF, Excel
+and Word files take the path below; other Office formats are rejected with a message.
 
 In the full composer (projects and chats), a single paste of at least 2,000 UTF-16
 code units becomes a `Pasted text.txt` attachment. It keeps the clipboard's plain text

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ModelContextSettings } from "./ModelContextWindow";
+import { MODEL_OVERRIDE_KEYS } from "@/lib/model-provider-check";
 import { withContextWindowOverride } from "@/lib/model-context";
 import { AppSelect } from "./AppSelect";
 import { ThinkingLevelProbe } from "./ThinkingLevelProbe";
@@ -132,6 +133,8 @@ interface ProviderEntry {
   compat?: Record<string, unknown>;
   models?: ModelEntry[];
   modelOverrides?: Record<string, unknown>;
+  imageModelOverrides?: Record<string, unknown>;
+  classifierModelOverrides?: Record<string, unknown>;
 }
 
 interface ModelsJson {
@@ -145,7 +148,8 @@ interface ModelsJson {
  * select to be deleted (upstream #1353).
  */
 function isOverridesOnly(entry: ProviderEntry): boolean {
-  return Object.keys(entry).length === 1 && Object.keys(entry.modelOverrides ?? {}).length > 0;
+  return Object.keys(entry).every((key) => (MODEL_OVERRIDE_KEYS as readonly string[]).includes(key))
+    && MODEL_OVERRIDE_KEYS.some((key) => Object.keys(entry[key] ?? {}).length > 0);
 }
 
 type ModelTestState =
@@ -248,8 +252,8 @@ const inputStyle = {
   boxSizing: "border-box" as const,
 };
 
-function TextInput({ value, onChange, placeholder, mono }: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean }) {
-  return <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
+function TextInput({ value, onChange, placeholder, mono, inputMode }: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"] }) {
+  return <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} inputMode={inputMode}
     style={{ ...inputStyle, fontFamily: mono ? "var(--font-mono)" : "inherit" }} />;
 }
 
@@ -261,6 +265,7 @@ function SecretTextInput({
   onKeyDown,
   autoComplete = "off",
   spellCheck = false,
+  enterKeyHint,
   style,
 }: {
   value: string;
@@ -270,6 +275,7 @@ function SecretTextInput({
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   autoComplete?: string;
   spellCheck?: boolean;
+  enterKeyHint?: React.HTMLAttributes<HTMLInputElement>["enterKeyHint"];
   style?: React.CSSProperties;
 }) {
   const [visible, setVisible] = useState(false);
@@ -290,6 +296,7 @@ function SecretTextInput({
         style={{ ...inputStyle, paddingRight: 34, fontFamily: mono ? "var(--font-mono)" : "inherit" }}
         autoComplete={autoComplete}
         spellCheck={spellCheck}
+        enterKeyHint={enterKeyHint}
       />
       <button
         type="button"
@@ -484,7 +491,7 @@ function ProviderDetail({ name, editingName, fallbackLabel, provider, onChange, 
 
       <Field label="Base URL">
         <TextInput value={provider.baseUrl ?? ""} onChange={(v) => set("baseUrl", v || undefined)}
-          placeholder="https://api.example.com/v1" mono />
+          placeholder="https://api.example.com/v1" inputMode="url" mono />
         <span style={{ fontSize: "var(--fs-micro)", color: "var(--text-dim)", marginTop: 2 }}>
           Leave empty for a built-in provider to use the endpoint pi ships
         </span>
@@ -1382,7 +1389,7 @@ function ModelDetail({
           <div id="model-advanced-settings" style={{ display: "flex", flexDirection: "column", gap: 14, padding: "4px 0 16px" }}>
             <Field label={t("models.baseUrlOverride")}>
               <TextInput value={model.baseUrl ?? ""} onChange={(v) => set("baseUrl", v.trim() || undefined)}
-                placeholder={provider.baseUrl ?? t("models.providerDefaults")} mono />
+                placeholder={provider.baseUrl ?? t("models.providerDefaults")} inputMode="url" mono />
               <span style={{ fontSize: "var(--fs-micro)", color: "var(--text-dim)", marginTop: 2 }}>
                 {t("models.baseUrlHelp")}
               </span>
@@ -1819,7 +1826,11 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
         <SecretTextInput
           value={apiKey}
           onChange={setApiKey}
-          onKeyDown={(e) => { if (e.key === "Enter") handleSave(); }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter") handleSave();
+          }}
+          enterKeyHint="done"
           placeholder={llama ? t("models.optionalApiKey") : provider.configured ? t("models.replaceApiKey") : "sk-…"}
           style={{ flex: 1 }}
           autoComplete="off"
@@ -2014,10 +2025,12 @@ function AddProviderPicker({
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp }: {
+export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp, addProviderOnOpen = false }: {
   onClose: () => void; embedded?: boolean; cwd?: string | null;
   /** Settings › MCP holds the Code mode choice the non-chat models depend on. */
   onOpenMcp?: () => void;
+  /** Opened from the composer's "Connect a model": starts on the provider picker. */
+  addProviderOnOpen?: boolean;
 }) {
   const { t } = useI18n();
   // `enabledModels` lives in pi's settings, not models.json, so these switches
@@ -2041,7 +2054,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
   const [savedNames, setSavedNames] = useState<Map<string, string>>(() => new Map());
   /** Set once the provider lists have answered; until then an overrides-only entry may be a managed provider's. */
   const [authListed, setAuthListed] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(addProviderOnOpen);
   /** Provider ids as models.json has them on disk, and where renames moved them. */
   const savedProvidersRef = useRef<Set<string>>(new Set());
   const renamesRef = useRef<Map<string, string>>(new Map());
@@ -2609,7 +2622,12 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
           <ConfigDetail>
             <ConfigDetailStack className="is-fill">
               {loading ? null : detailContent ?? (
-                <ConfigEmptyState>{t("i18n.selectProviderModel")}</ConfigEmptyState>
+                <ConfigEmptyState>
+                  <div className="models-empty-state">
+                    <span>{t("i18n.selectProviderModel")}</span>
+                    <ConfigButton onClick={() => setPickerOpen(true)}>{t("i18n.addProvider")}</ConfigButton>
+                  </div>
+                </ConfigEmptyState>
               )}
             </ConfigDetailStack>
           </ConfigDetail>

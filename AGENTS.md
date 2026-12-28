@@ -31,6 +31,8 @@ npm run dev   # port 30141
 
 Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
 
+The end-to-end gate for the session runtime and event stream is `e2e/send-reply.mjs` (inside `e2e/run.mjs`): a real prompt on pi-ai's faux model, streamed into the page, written to the session file and shown once after a reload. `lib/running-state.property.test.mjs` and `lib/composer-queue.property.test.mjs` hold the running-state and outbox invariants; their `todo` properties are known gaps, so turn one into a passing test when you fix it, never delete it.
+
 **Never run `next build` during dev**: it pollutes `.next/` and breaks `npm run dev`.
 
 ---
@@ -93,132 +95,14 @@ pi's packages up to 1.2.0 depend on each other with `^` ranges (1.3.0 pins them 
 
 ---
 
-## File Map
+## Finding code
 
-```
-app/api/
-  sessions/route.ts               GET  list all sessions
-  sessions/[id]/route.ts          GET/PATCH/DELETE session
-  sessions/[id]/context/route.ts  GET ?leafId= — context for a specific leaf
-  sessions/[id]/export/route.ts   GET exported HTML for a session
-  agent/new/route.ts              POST { cwd, message, toolNames?, provider?, modelId? }
-  agent/[id]/route.ts             GET state | POST any command
-  agent/[id]/events/route.ts      GET SSE stream
-  agent/running/route.ts          GET currently-running session ids
-  agent/running/events/route.ts   GET SSE stream of currently-running session ids
-  agent/tasks/route.ts            GET live task snapshots (running step, waiting dialogs, last outcome) for the Tasks page
-  calendar/route.ts               GET ?from=&to= (ms) prompts per session, scheduled runs and planned slots for the Tasks calendar
-  remote-access/route.ts          GET/PUT Tailscale remote-access setting (PUT only from loopback)
-  network-proxy/route.ts          GET/PUT the app's HTTP proxy setting (PUT only from this computer); test/route.ts POST a connection test
-  push/{config,subscribe,unsubscribe,test}/route.ts  Web Push key, device subscriptions, test send
-  relay/route.ts                  GET/PUT encrypted relay status and config (PUT local-only)
-  relay/pairing/**                POST pairing QR ticket, POST [id] approve/deny (local-only)
-  relay/devices/[id]/route.ts     DELETE revoke a paired phone (local-only)
-  auth/all-providers/route.ts     GET API-key provider list
-  auth/api-key/[provider]/route.ts GET/POST/DELETE provider API key status/storage
-  auth/login/[provider]/route.ts  GET OAuth/device-code SSE | POST manual code
-  auth/logout/[provider]/route.ts POST OAuth logout
-  auth/providers/route.ts         GET OAuth provider list
-  cwd/validate/route.ts           POST validate/select a cwd
-  default-cwd/route.ts            POST create ~/pi-cwd-YYYYMMDD
-  files/[...path]/route.ts        GET file contents for viewer
-  home/route.ts                   GET user home directory
-  models/route.ts                 GET { models, modelList, defaultModel }
-  models/enabled/route.ts         GET/PUT enabledModels switches for the Models panel
-  models/refresh/route.ts         POST fetch provider catalogs from pi.dev on demand
-  models/nonchat/route.ts         GET classifier + image models (with sign-in state) and the global Code mode choice
-  models-config/route.ts          GET/PUT — read/write ~/.pi/agent/models.json
-  models-config/catalog/route.ts  GET models.dev pricing presets
-  models-config/discover/route.ts POST fetch a configured provider's upstream model list
-  models-config/builtin-match/route.ts GET ?baseUrl=&modelId= built-in providers at that endpoint + pi's settings for the model
-  models-config/test/route.ts     POST test a configured model/provider
-  plugins/route.ts                GET/POST package plugin management
-  plugins/settings/route.ts       GET/PUT a package's `pi.settings` file (schema-driven form)
-  skills/route.ts                 GET/PATCH loaded skills and disable-model-invocation
-  skills/install/route.ts         POST install skills through npx skills add
-  skills/search/route.ts          GET/POST skills.sh search
-  scheduled-tasks/**              GET/POST tasks, PATCH/DELETE [id], POST [id]/run, GET [id]/runs, POST run seen, POST preview, GET events (SSE)
-  worktrees/route.ts              GET list / POST create / PUT switch branch / DELETE git worktrees
-  worktrees/fetch/route.ts        POST git fetch --prune + fresh branch lists
-  desktop/read-images/route.ts    POST read natively-picked images into attachment payloads
-  desktop/save/route.ts           POST copy a file to, or write bytes at, a natively-picked path
-  artifacts/settings/route.ts     GET/PUT the "artifacts in the side panel" prompt switch
-  session-title/settings/route.ts GET/PUT the "name sessions automatically" switch
-  artifacts/route.ts              GET ?q= artifacts across all sessions (Artifacts page)
-  artifacts/item/route.ts         GET ?session=&identifier= one artifact with every version
-  artifacts/file/route.ts         GET ?path= one written/edited file's calls | ?session=&toolCallId= a write's content
+Paths say what most files are: a route is `app/api/<url path>/route.ts`, server modules are in `lib/`, React in `components/` and `hooks/`, and most files open with a comment naming what they own. To find the doc for a file, search Topic Notes below for its path or glob. Files whose role the name does not give:
 
-lib/
-  agent-client.ts      typed fetch helper for /api/agent commands
-  artifacts.ts         `:::artifact` scanner, markdown encoding, version collection
-  artifact-store.ts    client store shared by ChatWindow, message cards and the artifact panel
-  artifact-index.ts    server index of artifacts in every session file (Artifacts page)
-  artifact-settings.ts / artifact-guide-extension.ts  prompt switch file + `<artifacts>` prompt section
-  html-preview.ts      inline HTML/SVG/React preview detection, sandbox, srcdoc bootstrap, React document
-  preview-runtime.ts   loads public/preview-runtime/ (bundled React, Sucrase, Tailwind) for React previews
-  app-prefs.ts         APP_PREF_KEYS + typed localStorage accessors (SSR/private-mode safe)
-  desktop-connection.ts useDesktopConnection() — local server health probe for the reconnect banner
-  desktop-native.ts    native dialogs, open/reveal path, external links, save/import, window lifecycle
-  desktop-notify.ts    native completion notifications (skipped while the window is focused)
-  draft-store.ts       local draft persistence helpers
-  file-access.ts       allowed file roots for /api/files and worktrees
-  file-paths.ts        client/server path encoding helpers
-  enabled-models.ts    pure minimal-edit engine for the `enabledModels` pattern list
-  enabled-models-runtime.ts  SDK adapter: per-pattern resolution, provider kinds, settings IO
-  markdown.ts          shared markdown helpers
-  npx.ts               npx runner used by skill install
-  pi-types.ts          local structural types for pi SDK objects
-  plugin-settings.ts / plugin-settings-schema.ts  package `pi.settings` resolution, read/write, schema subset + validation
-  network-proxy.ts    Settings › General › Network proxy: process.env + dispatcher rebuild; network-proxy-test.ts the connection test
-  rpc-manager.ts      AgentSessionWrapper + registry + startRpcSession
-  scheduled-tasks/    scheduler, runner, cron, store, run index for scheduled tasks (see docs/agents/scheduled-tasks.md)
-  session-reader.ts   SessionManager wrappers + path cache + buildSessionContext adapter
-  session-prompts.ts  every user prompt with its time and reply, read on demand for the Tasks calendar (fingerprint cache)
-  tool-presets.ts     PRESET_NONE/DEFAULT/FULL + getPresetFromTools()
-  types.ts            shared TypeScript types
-  normalize.ts        normalizeToolCalls() — field name mismatch between file format and our types
-  workspace-state.ts  persisted session/cwd/file-tab restore for desktop cold starts
-  worktree.ts         project/worktree resolution and git worktree operations
-
-components/
-  AppShell.tsx        layout + URL state + tab management
-  SessionSidebar.tsx  session tree + FileExplorer
-  ChatWindow.tsx      chat composition + completion sound wrapper
-  ChatInput.tsx       input bar + model/thinking/tools/compact controls
-  MessageView.tsx     renders one message (user/assistant/toolCall/toolResult)
-  BranchNavigator.tsx in-session branch switcher
-  MarkdownBody.tsx    markdown renderer
-  HtmlPreviewBlock.tsx / HtmlPreviewErrorBar.tsx  inline previews and their error strip
-  ArtifactCard.tsx / ArtifactPanel.tsx / ArtifactView.tsx / artifact-tabs.ts  artifact card in messages, right-panel tab, shared viewer
-  artifacts/          Artifacts page (cross-session list, search, preview) and its sidebar row
-  ModelsConfig.tsx    modal for editing models.json (opened from sidebar bottom)
-  EnabledModelsSection.tsx  model switches inside ModelsConfig, backed by enabledModels
-  AgentsConfig.tsx    built-in subagent toggle + agent profile editor
-  PluginsConfig.tsx   modal for installed package plugins
-  PluginSettingsForm.tsx  schema-driven Settings section of a package (see docs/agents/settings-ui.md)
-  SkillsConfig.tsx    modal for loaded/search/installable skills
-  scheduled/          Scheduled page (list, detail, editor, run history) and its sidebar row
-  tasks/              Tasks page (waiting / running / recent across projects), its Calendar mode (TaskCalendar, calendar-helpers) and its sidebar row
-  RemoteAccessSection.tsx  Settings › General › Remote access (Tailscale) and "Notify this device"
-  RelaySection.tsx    Settings › General › Remote relay: relay config, pairing QR, approvals, paired phones
-  SettingsPanel.tsx   settings dialog; its General tab hosts the app intro, Version & Updates and the desktop-only switches
-  AppUpdatesSection.tsx  Version & Updates block at the top of General
-  desktop/DesktopAppSection.tsx  window/tray prefs; renders nothing outside Tauri
-  FileExplorer.tsx    file tree inside sidebar
-  FileIcons.tsx       file icon helpers
-  FileViewer.tsx      file content in a tab
-  TabBar.tsx          tab bar (Chat + open file tabs)
-
-hooks/
-  useAgentSession.ts       messages, streaming, SSE, fork/navigate, reconciliation; built-in slash commands (/session, bare /mcp)
-  useAudio.ts              completion sound + AudioContext unlock
-  useDragDrop.ts           shared drag/drop state
-  useIsMobile.ts           responsive breakpoint
-  useScheduledTasks.ts     shared store + SSE for scheduled tasks
-  useKeyboardShortcuts.ts  Esc stops the running agent unless a field or nearer handler took it; Ctrl+Alt+N
-  useResizablePanel.ts     drag/keyboard panel size kept per key; persistClamp: false never saves a short window's clamp
-  useTheme.ts              theme state
-```
+- `lib/app-model-runtime.ts`: `createAppModelRuntime()`, every ModelRuntime in the app, without the providers it must not offer (Google AI Ultra).
+- `lib/pi-types.ts`: local structural types for pi SDK objects.
+- `lib/workspace-state.ts`: session / cwd / file-tab restore for desktop cold starts.
+- `components/TerminalHost.tsx`: moves a terminal's DOM node between the right panel and the dock without remounting.
 
 ---
 
@@ -226,7 +110,7 @@ hooks/
 
 Read the doc for the area you touch before changing it. Upstream docs (no prefix) come from pi-web and describe upstream's UI, parts of which this fork replaced with its own components (the sidebar, new-session header, debug panel, streaming and highlighting paths); `fork-*` docs hold this fork's notes and win where the two disagree. The file lists below name only files this tree has.
 
-Upstream-owned modules carried but not wired into the fork's components (only their tests import them; they stay so upstream edits merge in place, and are not where to change behaviour): `lib/markdown-blocks.ts`, `lib/highlight-queue.ts`, `lib/prism-languages.ts`, `hooks/usePrismLanguages.ts`, `hooks/useStreamingSelector.ts`, `lib/turn-duration.ts`, `lib/turn-views.ts`, `lib/stream-token-rate.ts`, `lib/favicon-badge.ts`, `lib/page-debug.ts`, `lib/session-tree.ts`, `lib/session-links.ts`, `lib/project-groups.ts`, `lib/file-tree-expansion.ts`, `lib/minimap-preview-lock.ts`, `lib/notice-text.ts`, `lib/session-stats-format.ts`, `hooks/useSessionUiState.ts`, `hooks/useSidebarMotion.ts`, `hooks/useFilesPlacement.ts`, `components/side-tab-state.ts`, `components/PiWebTitle.tsx`. Wiring one in is a feature change, not a merge fix.
+Upstream modules this fork never wired in were deleted (2026-12), with upstream's `demo/` site: `scripts/deleted-upstream-files.test.mjs` lists them and fails if a merge brings one back. Upstream doc sections that still name them (`lib/turn-duration.ts`, `lib/markdown-blocks.ts`, `lib/session-tree.ts`, …) describe upstream's UI, not this tree. A merge that re-adds one takes the deletion again; wiring one in is a feature change. `hooks/useSessionUiState.ts` is upstream's and is wired (the sidebar's pins and archive).
 
 - [sessions.md](docs/agents/sessions.md): AgentSession lifecycle and shutdown, fork vs in-session branching, the sidebar's on-disk Fork, session file rewrites, toolCall normalization, a run's message keys across the file read, SSE reconnect and tool events, a tool card's flat arguments as rows, transcript system / usage / context-edit entries, running-state polling, custom-message collapsing, hand-written anchors in rendered Markdown landing after the sanitizer's id prefix, Windows drive-letter Markdown links becoming `file:///` before sanitizing, user messages' raw HTML shown as text, ```svg fences previewed only as an `<img>`, display math's Copy button, long thinking rendered in pieces, history caches (tool-result images, subagent runs, session views), a patch shown in one column or two, the session sidebar (toolbar row and its brand, project groups, their order and display names, pins, archive, new-session project adoption, the files below the sessions or in a tab), the project/worktree bar above a fresh composer (the header: brand, then the bar) and what it carries across the remount, exported HTML, the extension status bar and its `command:` buttons, extension UI colors (pi's palette theme, the page's light/dark ANSI palette), cache and cost notices (`showCacheMissNotices`), the read-only debug snapshot (connections, server state, sessions the server holds). Files: `lib/rpc-manager.ts`, `lib/session-reader.ts`, `lib/session-fork*.ts`, `lib/session-delete.ts`, `lib/normalize.ts`, `lib/message-keys.ts`, `lib/session-ui-state*.ts`, `hooks/useAgentSession.ts`, `hooks/useResizablePanel.ts`, `app/api/agent/**`, `app/api/sessions/**`, `components/SessionSidebar.tsx`, `handleNewSession`, `handleSelectSession` and the bar's handlers in `components/AppShell.tsx`, `components/BranchNavigator.tsx`, `components/MessageView.tsx`, `lib/message-display.ts`, `lib/patch.ts`, `components/FileViewer.tsx`, `components/MarkdownBody.tsx`, `lib/markdown.ts`, `lib/streaming-message.ts`, `components/MermaidBlock.tsx`, `lib/session-view-cache.ts`, `components/CodemodeToolView.tsx`, `components/ExtensionWidgets.tsx`, `lib/extension-ui-theme.ts`, `components/AnsiText.tsx`, `lib/transcript-notices*.ts`, `app/api/cache-miss-notices/**`, `lib/tool-fields.ts`, `lib/debug-*.ts`, `lib/stream-client.ts`, `lib/page-stream-registry.ts`, `lib/file-watch-registry.ts`.
 - [tools.md](docs/agents/tools.md): tool presets and Chat only, exact system prompts, tool exposure, the codemode / tool-search / mcp built-ins, the read-only MCP policy, the Code mode and PowerShell `defaultTools` switches. Files: `lib/tool-presets.ts`, `lib/tool-preset-preference.ts`, `lib/chat-only.ts`, `lib/exact-system-prompt.ts`, `lib/builtin-extensions.ts`, `lib/mcp-read-only-policy.ts`, `lib/codemode-settings.ts`, `lib/powershell-settings.ts`, `lib/global-settings-file.ts`, `app/api/agent/new/route.ts`, `app/api/tools/settings/route.ts`, tool selection in `lib/rpc-manager.ts`.
@@ -239,18 +123,20 @@ Upstream-owned modules carried but not wired into the fork's components (only th
 - [settings-ui.md](docs/agents/settings-ui.md): Plugins and Skills routes, sidebar group switches, the shared `SettingsUi` blocks every settings panel and add pane uses. Files: `app/api/plugins/**`, `app/api/skills/**`, `lib/plugin-settings*.ts`, `components/PluginSettingsForm.tsx`, `components/SettingsUi.tsx`, `components/settings-ui-helpers.ts`, `components/SkillsConfig.tsx`, `components/PluginsConfig.tsx`; also before adding a settings section or add pane.
 - [subagents.md](docs/agents/subagents.md): the built-in subagent setting, profiles and their files, run status, completion notifications. Files: `lib/subagent*.ts`, `app/api/subagents/**`, `components/AgentsConfig.tsx`.
 - [scheduled-tasks.md](docs/agents/scheduled-tasks.md): scheduled tasks (the Scheduled page): server-side scheduler and its lease, catch-up and overlap rules, read-only default, the run index that hides runs from the project tree, why shared state is on `globalThis`. Files: `lib/scheduled-tasks/**`, `app/api/scheduled-tasks/**`, `instrumentation-node.ts`, `hooks/useScheduledTasks.ts`, `components/scheduled/**`, the Scheduled row in `components/SessionSidebar.tsx`, the page overlay in `components/AppShell.tsx`.
-- [artifacts.md](docs/agents/artifacts.md): inline HTML/SVG/React previews and `:::artifact` blocks, output vs process files on the Artifacts page: what renders where, the sandbox rules and the desktop `about:srcdoc` allowance, the auto-run rule for scripted pages, the bundled React runtime (inlined, because sandboxed frames cannot reach localhost; `npm run preview-runtime` regenerates it), the fix flow and the prompt switch, the cross-session Artifacts page. Files: `lib/artifacts.ts`, `lib/artifact-store.ts`, `lib/artifact-index.ts`, `lib/file-output-role.ts`, `lib/artifact-file-roles.ts`, `lib/artifact-favorites.ts`, `components/artifacts/**`, `lib/html-preview.ts`, `lib/artifact-settings.ts`, `lib/artifact-guide-extension.ts`, `hooks/useArtifactPublisher.ts`, `hooks/useHtmlPreviewFrame.ts`, `lib/preview-runtime.ts`, `scripts/build-preview-runtime.mjs`, `public/preview-runtime/`, `components/Artifact*.tsx`, `components/HtmlPreview*.tsx`, `components/artifact-tabs.ts`, `app/api/artifacts/**`, `is_inline_frame_document` in `src-tauri/src/lib.rs`.
+- [artifacts.md](docs/agents/artifacts.md): inline HTML/SVG/React previews and `:::artifact` blocks, output vs process files on the Artifacts page: what renders where, the sandbox rules and the desktop `about:srcdoc` allowance, the auto-run rule for scripted pages, the bundled React runtime (inlined, because sandboxed frames cannot reach localhost; `npm run preview-runtime` regenerates it), the fix flow and the prompt switch, the cross-session Artifacts page. Files: `lib/artifacts.ts`, `lib/artifact-store.ts`, `lib/artifact-index.ts`, `lib/file-output-role.ts`, `lib/artifact-file-roles.ts`, `lib/artifact-favorites.ts`, `components/artifacts/**`, `lib/html-preview.ts`, `lib/html-preview-stream.ts`, `lib/preview-theme-kit.ts`, `lib/artifact-files.ts`, `hooks/useArtifactFileActions.ts`, `lib/artifact-settings.ts`, `lib/artifact-guide-extension.ts`, `hooks/useArtifactPublisher.ts`, `hooks/useHtmlPreviewFrame.ts`, `lib/preview-runtime.ts`, `scripts/build-preview-runtime.mjs`, `public/preview-runtime/`, `components/Artifact*.tsx`, `components/HtmlPreview*.tsx`, `components/artifact-tabs.ts`, `app/api/artifacts/**`, `is_inline_frame_document` in `src-tauri/src/lib.rs`.
 - [remote-relay.md](docs/remote-relay.md): the end-to-end encrypted relay (Noise IK over a dumb relay, phone shell + tunnel service worker, pairing, request mark). Files: `lib/relay/**`, `relay/` (server, Docker), `relay-shell/` (`npm run relay:shell`), `app/api/relay/**`, `components/RelaySection.tsx`, `e2e/relay.mjs`; deploying: [remote-relay-deploy.md](docs/remote-relay-deploy.md). A request carrying the relay mark comes from a paired phone: it is never local (`isLocalRequest`), and local-only routes must ask `isLocalRequest()`, never a loopback Host.
+- [terminal.md](docs/terminal.md): workspace terminals: right or bottom position and how a move keeps the shell, lifecycle and leases, transport. Files: `components/Terminal*.tsx`, `components/terminal-tab-state.ts`, `lib/terminal-*.ts`, `app/api/terminal/**`, `e2e/terminal*.mjs`.
+- [side-sessions.md](docs/agents/side-sessions.md): side chats (`/side`, the composer's Side chat button, "Ask in side chat"): the copied file and its `pi-web:side` entry, the parent's tool pin as pi's allow-list, the boundary message, no built-in extensions. Files: `createSideSession()` in `lib/session-fork.ts`, `lib/side-session.ts`, `startSideChat()` in `hooks/useAgentSession.ts`.
 - [client-platform.md](docs/agents/client-platform.md): mobile software keyboard and viewport height, completion sound. Files: `hooks/useViewportHeight.ts`, `hooks/useAudio.ts`, the keyboard-open CSS.
 
 Fork notes:
-- [fork-sessions.md](docs/agents/fork-sessions.md): branch summaries, the not-yet-flushed new session, the SDK → wire → client event pipeline, the incremental session scanner, `useAgentSession` guards (request ids, load deadline, streaming seed, render-phase scroll save), compaction / retry / 0.86 events, `isRunning()` and `isIdle`, running-state propagation and reconciliation, session automation, the single-shot composer send, `!command` output, stats, transcript system messages, extension command session actions.
+- [fork-sessions.md](docs/agents/fork-sessions.md): branch summaries, the not-yet-flushed new session, the SDK → wire → client event pipeline, the incremental session scanner, `useAgentSession` guards (request ids, load deadline, streaming seed, render-phase scroll save), compaction / retry / 0.86 events, `isRunning()` and `isIdle`, running-state propagation and reconciliation, the session actions menu and Settings › Agent behavior, the single-shot composer send, `!command` output, stats, transcript system messages, extension command session actions.
 - [fork-models.md](docs/agents/fork-models.md): routed model, cost by model and cache warming, classifier and image models, the four thinking-level states, model defaults, remote provider catalogs (refresh only on request), `enabledModels` minimal edits and `resync`, auth and credential deletion.
 - [fork-tools-subagents.md](docs/agents/fork-tools-subagents.md): new-session tool presets and Chat only, exact system prompts through `before_agent_start`, built-in subagents (setting, disabled built-ins, profile files, notifications).
 - [fork-files-security.md](docs/agents/fork-files-security.md): security posture (web password, OAuth tokens, preview sandboxes), worktrees and branch switching, the file access allow-list, web password throttling.
 - [fork-desktop.md](docs/agents/fork-desktop.md): the Tauri shell (desktop token, native menus in Rust, file context menu, window state, tauri plugin version pairing), workspace terminals and node-pty / quickjs staging, Windows overwrite installs, and the payload credential scan that keeps `.pi/mcp.json` out of an installer.
 - [fork-ui.md](docs/agents/fork-ui.md): who contains whom in the topbar / chat column / right panel, the settings dialog tabs, touch affordances, completion sound, plugins and skills.
-- [fork-chat-workspace.md](docs/agents/fork-chat-workspace.md): the non-project Chats section, the hidden `chat-workspace` cwd and `workspaceKind` identity, project-workbench suppression, and the server-enforced chat policy (skills and MCP yes; no file, shell or other extension tools; no context files), text attachments, and continuing a chat in a project.
+- [fork-chat-workspace.md](docs/agents/fork-chat-workspace.md): the non-project Chats section, the hidden `chat-workspace` cwd and `workspaceKind` identity, project-workbench suppression, and the server-enforced chat policy (skills and MCP yes; no file, shell or other extension tools; no context files), text attachments, documents (PDF, Excel, Word), and continuing a chat in a project.
 
 ### AgentSession lifecycle (`lib/rpc-manager.ts`)
 - One `AgentSessionWrapper` per session id, keyed in `globalThis.__piSessions`
@@ -258,30 +144,30 @@ Fork notes:
 - Idle timeout: 10 minutes. Concurrent `startRpcSession()` calls share a single start Promise (`globalThis.__piStartLocks`)
 
 ### Hard rules
-Each one undid a real regression; the linked note has the reasoning.
-- `AgentSessionWrapper.isRunning()` ORs in `inner.isIdle === false`; dropping it evicts wrappers mid-retry. ([fork-sessions](docs/agents/fork-sessions.md))
-- Never assign `agent.state.systemPrompt` (a getter since pi 0.86). Exact prompts go only through `lib/exact-system-prompt.ts`; do not add a second path. ([fork-tools-subagents](docs/agents/fork-tools-subagents.md))
-- `useAgentSession`: keep the monotonic request ids, `fetchWithRetry` for the session load, `seedStreamingSnapshot()`, the render-phase scroll save, and the `sessionHookMountedRef` re-assert before `maintainEventsConnected()`. ([fork-sessions](docs/agents/fork-sessions.md))
-- The composer sends exactly one `onSend` per submit; a second raw send restores the text into the box. ([fork-sessions](docs/agents/fork-sessions.md))
-- Do not re-add the legacy `auto_compaction_*` event cases or a manual DeepSeek xhigh clamp. ([fork-sessions](docs/agents/fork-sessions.md))
-- `enabledModels`: never compare patterns as strings, never assume `provider/*` covers a provider, never rebuild the list from `getAvailable()`; every toggle is a minimal edit and only `resync` repairs entries. ([fork-models](docs/agents/fork-models.md))
-- Provider catalogs refresh over the network only when the user presses "Refresh catalog". ([fork-models](docs/agents/fork-models.md))
-- Credential deletes go through `removeStoredCredentialIfType()`, and both provider lists refresh after any auth change. ([fork-models](docs/agents/fork-models.md))
-- Built-in subagent profiles are switched off by name in `disabledBuiltIns`, never copied out to a `.md`; keep `SUBAGENT_NOTIFICATION_PREFIX` in code. ([fork-tools-subagents](docs/agents/fork-tools-subagents.md))
-- Never give one iframe both `allow-scripts` and `allow-same-origin`; keep `SERVE_EXT_TO_MIME` in `getServeMime`. ([fork-files-security](docs/agents/fork-files-security.md))
-- Manual-code OAuth handshake tokens are `crypto.randomUUID()`. The auth throttle stays global, and its reset window stays longer than the max delay. ([fork-files-security](docs/agents/fork-files-security.md))
-- No literal `homedir()` in session-scanner fs calls; use `userHome()`. ([fork-sessions](docs/agents/fork-sessions.md))
-- Native-dialog routes (`/api/desktop/*`, `?type=import`) require the per-process desktop token; never a static token or User-Agent check. `read-images` derives its cap from `MAX_ATTACHED_IMAGES`. ([fork-desktop](docs/agents/fork-desktop.md))
-- Open local paths with `explorer.exe` on Windows, never `cmd.exe /C start`. ([fork-desktop](docs/agents/fork-desktop.md))
-- Native popup menus are built in Rust (`show_popup_menu`); do not go back to the JS `Menu` API. ([fork-desktop](docs/agents/fork-desktop.md))
-- `tauri-plugin-*` crates and `@tauri-apps/plugin-*` packages stay on the same minor; fix drift in `Cargo.lock`, never by pinning npm down. ([fork-desktop](docs/agents/fork-desktop.md))
-- Window state flags are `SIZE | POSITION | MAXIMIZED`; never `VISIBLE` or `DECORATIONS`. ([fork-desktop](docs/agents/fork-desktop.md))
-- After an SDK bump run `npm run desktop:prepare && npm run desktop:verify`; never hard-code a nested staging destination; keep all three Windows `node_modules` guards. ([fork-desktop](docs/agents/fork-desktop.md))
+Each one undid a real regression; the linked note has the reasoning, and `test:` names the check that fails when the rule is broken. A rule without one is held only by review: give it a check before adding prose.
+- `AgentSessionWrapper.isRunning()` ORs in `inner.isIdle === false`; dropping it evicts wrappers mid-retry. test: `lib/idle-session-cap.test.mjs`. ([fork-sessions](docs/agents/fork-sessions.md))
+- Never assign `agent.state.systemPrompt` (a getter since pi 0.86). Exact prompts go only through `lib/exact-system-prompt.ts`; do not add a second path. test: `lib/rpc-manager.test.mjs`. ([fork-tools-subagents](docs/agents/fork-tools-subagents.md))
+- `useAgentSession`: keep the monotonic request ids, `fetchWithRetry` for the session load, `seedStreamingSnapshot()`, the render-phase scroll save, and the `sessionHookMountedRef` re-assert before `maintainEventsConnected()`. test: `components/useAgentSession-session-isolation.test.mjs`, `hooks/useAgentSession.test.mjs`, `hooks/useAgentSession.context-usage.test.mjs`. ([fork-sessions](docs/agents/fork-sessions.md))
+- The composer sends exactly one `onSend` per submit; a second raw send restores the text into the box. test: `components/ChatInput.test.mjs`. ([fork-sessions](docs/agents/fork-sessions.md))
+- Do not re-add the legacy `auto_compaction_*` event cases or a manual DeepSeek xhigh clamp. test: `hooks/useAgentSession.events-086.test.mjs`, `scripts/hard-rules.test.mjs`. ([fork-sessions](docs/agents/fork-sessions.md))
+- `enabledModels`: never compare patterns as strings, never assume `provider/*` covers a provider, never rebuild the list from `getAvailable()`; every toggle is a minimal edit and only `resync` repairs entries. test: `lib/enabled-models.test.mjs`, `lib/enabled-models.property.test.mjs`, `lib/enabled-models-runtime.test.mjs`. ([fork-models](docs/agents/fork-models.md))
+- Provider catalogs refresh over the network only when the user presses "Refresh catalog". test: `lib/model-catalog-refresh.test.mjs`. ([fork-models](docs/agents/fork-models.md))
+- Credential deletes go through `removeStoredCredentialIfType()`, and both provider lists refresh after any auth change. test: `app/api/auth/api-key/[provider]/route.test.mjs`, `app/api/auth/logout/[provider]/route.test.mjs`, `components/ModelsConfig.test.mjs`. ([fork-models](docs/agents/fork-models.md))
+- Built-in subagent profiles are switched off by name in `disabledBuiltIns`, never copied out to a `.md`; keep `SUBAGENT_NOTIFICATION_PREFIX` in code. test: `app/api/subagents/profiles/route.test.mjs`, `lib/subagent-extension.test.mjs`. ([fork-tools-subagents](docs/agents/fork-tools-subagents.md))
+- Never give one iframe both `allow-scripts` and `allow-same-origin`; keep `SERVE_EXT_TO_MIME` in `getServeMime`. test: `scripts/hard-rules.test.mjs`, `lib/html-preview.test.mjs`, `app/api/files/stream-route.test.mjs`. ([fork-files-security](docs/agents/fork-files-security.md))
+- Manual-code OAuth handshake tokens are `crypto.randomUUID()`. The auth throttle stays global, and its reset window stays longer than the max delay. test: `scripts/hard-rules.test.mjs`, `lib/auth-throttle.test.mjs`, `lib/auth-throttle.property.test.mjs`. ([fork-files-security](docs/agents/fork-files-security.md))
+- No literal `homedir()` in session-scanner fs calls; use `userHome()`. test: `scripts/hard-rules.test.mjs`. ([fork-sessions](docs/agents/fork-sessions.md))
+- Native-dialog routes (`/api/desktop/*`, `?type=import`) require the per-process desktop token; never a static token or User-Agent check. `read-images` derives its cap from `MAX_ATTACHED_IMAGES`. test: `app/api/desktop/routes.test.mjs`, `lib/desktop-api-contract.test.mjs`. ([fork-desktop](docs/agents/fork-desktop.md))
+- Open local paths with `explorer.exe` on Windows, never `cmd.exe /C start`. test: `lib/open-in-file-manager.test.mjs`, `scripts/hard-rules.test.mjs`. ([fork-desktop](docs/agents/fork-desktop.md))
+- Native popup menus are built in Rust (`show_popup_menu`); do not go back to the JS `Menu` API. test: `lib/desktop-menu.test.mjs`. ([fork-desktop](docs/agents/fork-desktop.md))
+- `tauri-plugin-*` crates and `@tauri-apps/plugin-*` packages stay on the same minor; fix drift in `Cargo.lock`, never by pinning npm down. test: `scripts/release-workflows.test.mjs`. ([fork-desktop](docs/agents/fork-desktop.md))
+- Window state flags are `SIZE | POSITION | MAXIMIZED`; never `VISIBLE` or `DECORATIONS`. test: `scripts/hard-rules.test.mjs`. ([fork-desktop](docs/agents/fork-desktop.md))
+- After an SDK bump run `npm run desktop:prepare && npm run desktop:verify`; never hard-code a nested staging destination; keep all three Windows `node_modules` guards. test: `scripts/stage-package.test.mjs`, `scripts/windows-overwrite-install.test.mjs`. ([fork-desktop](docs/agents/fork-desktop.md))
+- The staged payload must carry no `.pi/`, no `Bearer ak_`, no armoured private key and no `src-tauri/target` leftover: `outputFileTracingExcludes` is inert on Windows, so the load-bearing defence is the pre-trace cleanup plus the throwing scan in `scripts/prepare-desktop.mjs` (`scripts/packaged-payload.mjs`). test: `scripts/packaged-payload.test.mjs`. ([fork-desktop](docs/agents/fork-desktop.md))
+- Layout: the center column contains topbar and chat; the right-panel block is a full-height sibling inside the outer row; no `paddingLeft: sidebarResizer.width` on the topbar. test: `components/AppShell.right-panel-row.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
+- `SettingsPanel` keeps the `onBusyChange` guard so a desktop update cannot be dismissed mid-install. test: `components/SettingsPanel.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
+- Chats own a server-created folder under the chat root (a new chat is requested with the root, never a path built in the browser); `workspaceKind` / `chatFolder` come from the server, and chats stay out of project trust / worktrees / project files / terminals / the right panel. Server policy keeps a chat off the shell, with file tools confined to its folder, `read` also opening skills and files the user named in their own message (read-only), the reading tools also opening folders the user added to that chat (`pi-web:chat-folders`, never for `write` or `edit`), MCP tools limited to those their server marks read-only, no extension tool the user has not allowed, and context-file-free, even for persisted sessions. Only the per-chat unlock (`pi-web:chat-unlock`, never on a network-exposed server) lifts that. Legacy chats (the old shared `chat-workspace` cwd) keep their old policy. test: `lib/chat-workspace-policy.test.mjs`, `lib/chat-folders.test.mjs`. ([fork-chat-workspace](docs/agents/fork-chat-workspace.md))
 - macOS release builds are Developer ID signed and notarized; never fall back to ad-hoc (`-`). `desktop:prepare` must sign the Node helper and every Mach-O under Resources first, or notarization fails. ([fork-desktop](docs/agents/fork-desktop.md))
-- The staged payload must carry no `.pi/`, no `Bearer ak_`, no armoured private key and no `src-tauri/target` leftover: `outputFileTracingExcludes` is inert on Windows, so the load-bearing defence is the pre-trace cleanup plus the throwing scan in `scripts/prepare-desktop.mjs` (`scripts/packaged-payload.mjs`). ([fork-desktop](docs/agents/fork-desktop.md))
-- Layout: the center column contains topbar and chat; the right-panel block is a full-height sibling inside the outer row; no `paddingLeft: sidebarResizer.width` on the topbar. Pinned by `components/AppShell.right-panel-row.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
-- `SettingsPanel` keeps the `onBusyChange` guard so a desktop update cannot be dismissed mid-install. ([fork-ui](docs/agents/fork-ui.md))
-- Chats own a server-created folder under the chat root (a new chat is requested with the root, never a path built in the browser); `workspaceKind` / `chatFolder` come from the server, and chats stay out of project trust / worktrees / project files / terminals / the right panel. Server policy keeps a chat off the shell, with file tools confined to its folder, `read` also opening skills and files the user named in their own message (read-only), MCP tools limited to those their server marks read-only, no extension tool the user has not allowed, and context-file-free, even for persisted sessions. Only the per-chat unlock (`pi-web:chat-unlock`, never on a network-exposed server) lifts that. Legacy chats (the old shared `chat-workspace` cwd) keep their old policy. ([fork-chat-workspace](docs/agents/fork-chat-workspace.md))
 
 ---
 
@@ -296,9 +182,19 @@ When one of those assertions fails, the default is to restore the behaviour, not
 
 The third direction is `forbiddenMarkers` on a `FORK_FEATURES` entry: a region the *fork* deleted that upstream still ships. A clean merge re-adds it silently, so the entry asserts those strings stay absent from the file (the new-session branding header in `components/ChatWindow.tsx`, the sidebar header's theme toggle in `components/AppShell.tsx`, and the loopback-Host check in `app/api/open-in-explorer/route.ts`; the full list is the `forbiddenMarkers` entries in `components/fork-extractions.test.mjs`). A failure there means "put the removal back", never "drop the marker".
 
+### Evolution mode: follow the pi SDK, cherry-pick pi-web (decided 2026-12-25)
+This app is moving to independent evolution. It tracks pi SDK releases closely and adapts to them itself, without waiting for pi-web. pi-web is a source of individual changes, no longer a base to merge.
+- **pi SDK**: upgrade to each stable release; read its changelog for behaviour changes and adapt here.
+- **pi-web**: review new releases, then port single commits (`git cherry-pick -x`, or an adapted port that names the upstream commit or PR). No whole-tag merges by default; one needs the user's explicit go-ahead.
+- **What to take**: security, data loss and session correctness first, then extension compatibility, performance, and features the user picks. Anything that changes a page's look or interaction is agreed with the user item by item.
+- **Record each review** in [merge-history.md](docs/merge-history.md), including the upstream commit it reached, so the next one starts there. The merge base stays at pi-web v0.15.0, so ahead/behind counts do not say what is missing.
+- `component-updates.yml` still merges a whole pi-web tag when dispatched: do not dispatch it to follow pi-web.
+
+The merge rules and sentinels here still apply to any port that touches the same code.
+
 ### Upstream merge decisions (standing rules)
 Full per-merge reasoning (segments E, F, G, with what was adopted and what was declined) is in [merge-history.md](docs/merge-history.md). The rules that still bind a future merge:
-- **Upstream owns SDK adaptation.** Exact system prompts go through `lib/exact-system-prompt.ts` (`before_agent_start`); the session list comes from `lib/session-list-scanner.ts`; MCP and Code mode run on ADR 0006's `builtin:*` extensions (`createMcpExtension()` is never passed as a bare inline factory) and `resolveActiveToolNames()` replaced `withExtensionTools()`. Do not re-add a second path for any of these.
+- **One path per SDK adaptation.** The fork adapts to the SDK itself now, but these mechanisms came from upstream and stay the only ones. Exact system prompts go through `lib/exact-system-prompt.ts` (`before_agent_start`); the session list comes from `lib/session-list-scanner.ts`; MCP and Code mode run on ADR 0006's `builtin:*` extensions (`createMcpExtension()` is never passed as a bare inline factory) and `resolveActiveToolNames()` replaced `withExtensionTools()`. Do not re-add a second path for any of these.
 - **Declined upstream UI stays declined**: the sidebar explorer and resizable session/explorer panes (`data-resize-handle="sidebar-sections"`), upstream's rewrites of `DirectoryPicker` and `SessionSearch` (the fork keeps and renders its own versions of both), `ChatMinimap`, `getSessionListIndices` windowing, the second mobile toolbar group, the topbar models/skills/settings quick-buttons, `ExtensionStatusBar` (the fork's `ExtensionStatusLine` replaces it). From the desktop upstream (abcwyc): `ConversationFind` (the chat keeps the shared `FindBar` and its pointer-based zones). A merge that brings one back is re-introducing declined UI, not a test to satisfy. Web project selection intentionally uses `DirectoryPicker` directly in the sidebar and composer.
 - **Fork layers that must survive a merge**: `userHome()` routing instead of literal `homedir()`, models-config literal-key redaction, `resolveSessionReferences` in the send/queue paths, the monotonic request-id guards in `useAgentSession`, the project-tree sidebar with the full-height layout, desktop i18n and Settings sections.
 - **Automatic session names**: upstream's Settings switch (`lib/session-title-settings.ts`, on by default in the fork) gates the fork's first-message `SessionAutoNamer`; upstream's post-run `autoTitleAfterRun()` stays out so two namers cannot race. Pinned sessions stay the fork's unified Pinned section; upstream's in-project session pins stay out (both write `pi-web:pinned-sessions`), while its project pins (`pinnedProjects`) are in.

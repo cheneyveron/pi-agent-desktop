@@ -8,6 +8,7 @@ import { desktopTargetTriple } from "./desktop-platform.mjs";
 import { signDesktopResources, wantsDeveloperIdSigning } from "./macos-codesign.mjs";
 import { assertPayloadClean, findLocalConfigDirs, pruneLocalConfig } from "./packaged-payload.mjs";
 import { piPackageDirNames } from "./pi-packages.mjs";
+import { switchSdkToBundle } from "./sdk-bundle.mjs";
 import { dedupeNestedPackages, externalPackageSpecifiers, findNestedPiScopePackages, stageCompletePackage, stageResolvedClosure } from "./stage-package.mjs";
 
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -171,6 +172,22 @@ async function clearTracedBuildOutput() {
   console.log(`Cleared previous build output: ${removed.length} path(s)`);
 }
 
+/**
+ * Text extraction needs the parser, its worker and the CJK character maps: about
+ * 3 MB of the 37 MB package. No canvas either: `@napi-rs/canvas` only draws pages.
+ * `scripts/verify-packaged-documents.mjs` reads Chinese samples with the result.
+ */
+async function stagePdfjs(stagedNodeModulesDir) {
+  const source = join(rootDir, "node_modules", "pdfjs-dist");
+  const destination = join(stagedNodeModulesDir, "pdfjs-dist");
+  await rm(destination, { recursive: true, force: true });
+  await mkdir(join(destination, "legacy", "build"), { recursive: true });
+  for (const file of ["package.json", "LICENSE", "legacy/build/pdf.min.mjs", "legacy/build/pdf.worker.min.mjs"]) {
+    await copyFile(join(source, file), join(destination, file));
+  }
+  await cp(join(source, "cmaps"), join(destination, "cmaps"), { recursive: true });
+}
+
 async function assembleServer() {
   await access(join(standaloneDir, "server.js"), constants.R_OK);
   await rm(serverResourcesDir, { recursive: true, force: true });
@@ -196,6 +213,16 @@ async function assembleServer() {
       force: true,
     });
     await copyFile(join(packageSource, "package.json"), join(packageDestination, "package.json"));
+  }
+
+  // Run the SDK from pi's own bundle: a few hundred module files at startup
+  // instead of about two thousand, each one a virus-scanner check on Windows
+  // (#299). See scripts/sdk-bundle.mjs for what stays unbundled and why.
+  if (process.env.PI_DESKTOP_UNBUNDLED_SDK !== "1") {
+    const { removed } = switchSdkToBundle(
+      join(serverResourcesDir, "node_modules", "@earendil-works", "pi-coding-agent"),
+    );
+    console.log(`[prepare-desktop] pi-coding-agent runs from dist/bundle (${removed} unbundled files dropped)`);
   }
 
   // node-pty loads its native binding through a runtime-computed path
@@ -283,6 +310,18 @@ async function assembleServer() {
       "http-proxy-agent",
       "https-proxy-agent",
     ]),
+    sourceRoot: rootDir,
+    stagedNodeModulesDir,
+  });
+
+  await stagePdfjs(stagedNodeModulesDir);
+  // Runs as its own process (lib/document-text.ts), out of the tracer's sight.
+  const documentText = join("bin", "document-text.mjs");
+  await mkdir(join(serverResourcesDir, "bin"), { recursive: true });
+  await copyFile(join(rootDir, documentText), join(serverResourcesDir, documentText));
+  await stageResolvedClosure({
+    importer: join(rootDir, documentText),
+    specifiers: ["mammoth", "jszip"],
     sourceRoot: rootDir,
     stagedNodeModulesDir,
   });

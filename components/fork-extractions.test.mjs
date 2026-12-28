@@ -49,10 +49,10 @@ const EXTRACTIONS = [
     // Upstream message packs are intentionally held in upstream shape. The
     // fork's additions, replacements, and deletions live in a fork-owned patch
     // module so upstream key edits merge directly into the three message files.
-    movedTo: ["lib/i18n/locale-plugins.ts"],
-    movedDefinitions: ["FORK_MESSAGE_PATCHES", "withForkMessages", "forkLocalePlugins"],
+    movedTo: ["lib/i18n/locale-plugins.ts", "lib/i18n/fork-locale.ts", "lib/i18n/fork-messages/en.ts"],
+    movedDefinitions: ["withForkMessages", "forkLocalePlugins", "forkEnLocale"],
     absentFromOrigin: ["enLocale, zhCNLocale, zhTWLocale"],
-    presentInTargets: ["./messages/en.ts"],
+    presentInTargets: ["../messages/en.ts"],
     requiredInOrigin: ["forkLocalePlugins"],
   },
   {
@@ -107,14 +107,14 @@ const EXTRACTIONS = [
     name: "useAgentSession fork layers",
     origin: "hooks/useAgentSession.ts",
     // useAgentSession is upstream's and the fork's biggest hook. The features the
-    // fork added on top (summarized branch switches, the 0.86 automation switches,
+    // fork added on top (summarized branch switches, the retry-backoff cancel,
     // compaction no-op notices, dismissible scope warnings, the extra SDK events)
     // live in fork-owned hooks it calls; upstream's own code — the event-stream
     // lifecycle, running-state reconciliation, the guards AGENTS.md lists — stays
     // in the origin so upstream edits to it still merge in place.
     movedTo: [
       "hooks/useBranchSummary.ts",
-      "hooks/useSessionAutomation.ts",
+      "hooks/useAbortRetry.ts",
       "hooks/useCompactNotice.ts",
       "hooks/useScopeWarningDismissal.ts",
       "hooks/useForkAgentEvents.ts",
@@ -123,8 +123,7 @@ const EXTRACTIONS = [
       "branchSummaryHolds",
       "summarizeAndNavigate",
       "handleAbortBranchSummary",
-      "handleSetAutomation",
-      "handleAbortRetry",
+      "useAbortRetry",
       "compactNoopMessage",
       "reportCompactFailure",
       "dismissModelScopeWarnings",
@@ -135,8 +134,6 @@ const EXTRACTIONS = [
     absentFromOrigin: [
       "abort_branch_summary",
       "abort_retry",
-      "set_steering_mode",
-      "set_follow_up_mode",
       'case "summarization_retry_scheduled"',
       'case "bash_execution_update"',
       'case "entry_appended"',
@@ -145,8 +142,7 @@ const EXTRACTIONS = [
     ],
     requiredInOrigin: [
       "useBranchSummary(",
-      "useSessionAutomation(",
-      "useSessionAutomationActions<",
+      "useAbortRetry(",
       "useCompactNotice(",
       "useScopeWarningDismissal(",
       "useForkAgentEvents(",
@@ -156,28 +152,27 @@ const EXTRACTIONS = [
   {
     name: "ChatInput fork layers",
     origin: "components/ChatInput.tsx",
-    // The composer is upstream's. The fork's `#` session mentions, session (gear)
+    // The composer is upstream's. The fork's `#` session mentions, session actions
     // menu and project chip live in fork-owned files; ChatInput keeps their state
     // where its shared keyboard and outside-click handlers need it, and mounts them.
     movedTo: [
       "hooks/useSessionMentionPalette.ts",
       "components/SessionMentionMenu.tsx",
-      "components/SessionAutomationMenu.tsx",
+      "components/SessionActionsMenu.tsx",
       "components/ComposerProjectChip.tsx",
     ],
     movedDefinitions: ["getProjectLabel", "applyHashCompletion", "updateHashQuery", "hashMatches"],
     absentFromOrigin: [
       "sessionIndexFetchingRef",
       "chat.noMatchingSessions",
-      "chat.autoCompaction",
-      "chat.steeringMode",
+      "chat.sessionActions",
       "chat-project-context",
       "chat.switchProject",
     ],
     requiredInOrigin: [
       "useSessionMentionPalette(",
       "<SessionMentionMenu",
-      "<SessionAutomationMenu",
+      "<SessionActionsMenu",
       "<ComposerProjectChip",
     ],
   },
@@ -453,7 +448,7 @@ const FORK_FEATURES = [
   {
     name: "artifacts: only assistant text opts into artifact rendering",
     file: "components/MessageView.tsx",
-    markers: ["onOpenFile={onOpenFile} artifacts>{block.text}"],
+    markers: ["onOpenFile={onOpenFile} artifacts>{stripAnsi(block.text)}"],
   },
   {
     name: "artifacts: ChatWindow publishes the session's artifacts",

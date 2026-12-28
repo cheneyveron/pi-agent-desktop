@@ -26,6 +26,7 @@ import { isFilePathReferencedBySession } from "@/lib/session-file-references";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import {
   inspectUploadTargets,
+  isInsideGitDirectory,
   parseUploadConflictStrategy,
   replaceUploadFile,
   validateUploadFileNames,
@@ -37,9 +38,10 @@ import {
 } from "@/lib/bounded-form-data";
 import { isDesktopApiRequestAllowed } from "@/lib/desktop-api-auth";
 import { filePathFromApiSegments, isWindowsAbsolutePath, samePath } from "@/lib/paths";
-import { hasParentDirectorySegment } from "@/lib/path-security";
+import { hasParentDirectorySegment, hasWindowsStreamSegment } from "@/lib/path-security";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
+import { frameAncestorsDirective } from "@/lib/frame-ancestors";
 
 const IGNORED_NAMES = new Set([
   "node_modules", ".git", ".next", "dist", "build", "__pycache__",
@@ -98,42 +100,6 @@ const SERVE_EXT_TO_MIME: Record<string, string> = {
   wasm: "application/wasm",
 };
 
-// The source view highlights every language here but text, pdf and word with
-// the Prism grammar of that name (refractor/all); a name it lacks renders
-// plain. "html" and "markdown" also turn on FileViewer's Preview, so templates
-// that are not pages take "markup". `.m` stays plain: Objective-C and MATLAB
-// both use it.
-const EXT_TO_LANGUAGE: Record<string, string> = {
-  ts: "typescript", tsx: "tsx", mts: "typescript", cts: "typescript",
-  js: "javascript", jsx: "jsx", mjs: "javascript", cjs: "javascript",
-  py: "python", rb: "ruby", php: "php", lua: "lua", pl: "perl", r: "r",
-  go: "go", rs: "rust", java: "java", kt: "kotlin", kts: "kotlin", swift: "swift",
-  scala: "scala", groovy: "groovy", gradle: "groovy", dart: "dart", zig: "zig",
-  c: "c", cpp: "cpp", h: "c", hpp: "cpp", cs: "csharp", mm: "objectivec",
-  ex: "elixir", exs: "elixir", hs: "haskell", ml: "ocaml", clj: "clojure", nix: "nix",
-  html: "html", htm: "html", vue: "markup", svelte: "markup", astro: "markup",
-  css: "css", scss: "scss", less: "less",
-  json: "json", jsonl: "json", yaml: "yaml", yml: "yaml",
-  toml: "toml", ini: "ini", cfg: "ini", properties: "properties",
-  xml: "xml", md: "markdown", mdx: "markdown", tex: "latex",
-  sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
-  ps1: "powershell", psm1: "powershell", bat: "batch", cmd: "batch",
-  sql: "sql", graphql: "graphql", gql: "graphql", proto: "protobuf",
-  dockerfile: "dockerfile", tf: "hcl", hcl: "hcl", diff: "diff", patch: "diff",
-  env: "bash", gitignore: "bash", txt: "text",
-  pdf: "pdf", docx: "word",
-};
-
-function getLanguage(filePath: string): string {
-  const base = path.basename(filePath).toLowerCase();
-  // Special full-name matches
-  if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
-  if (base === ".env" || base.startsWith(".env.")) return "bash";
-  if (base === "makefile" || base === "gnumakefile") return "makefile";
-  const ext = base.split(".").pop() ?? "";
-  return EXT_TO_LANGUAGE[ext] ?? "text";
-}
-
 function parseFileRequestType(value: string): FileRequestType | null {
   return FILE_REQUEST_TYPE_SET.has(value) ? (value as FileRequestType) : null;
 }
@@ -143,7 +109,13 @@ async function getUploadDirectory(segments: string[]): Promise<
 > {
   const directory = filePathFromApiSegments(segments);
   const allowedRoots = await getAllowedFileRoots();
-  if (!isFilePathAllowed(directory, allowedRoots)) {
+  // `.git` (any case, `GIT~1`, an NTFS stream such as `.git::$INDEX_ALLOCATION`)
+  // is refused before anything is looked up, and again once links resolve.
+  if (
+    !isFilePathAllowed(directory, allowedRoots)
+    || hasWindowsStreamSegment(directory)
+    || isInsideGitDirectory(directory, allowedRoots)
+  ) {
     return { response: NextResponse.json({ error: "Access denied" }, { status: 403 }) };
   }
 
@@ -168,7 +140,12 @@ async function getUploadDirectory(segments: string[]): Promise<
       // Ignore stale session roots that no longer exist.
     }
   }
-  if (!isFilePathAllowed(realDirectory, realRoots) || isCredentialPath(realDirectory)) {
+  if (
+    !isFilePathAllowed(realDirectory, realRoots)
+    || isCredentialPath(realDirectory)
+    || hasWindowsStreamSegment(realDirectory)
+    || isInsideGitDirectory(realDirectory, realRoots)
+  ) {
     return { response: NextResponse.json({ error: "Access denied" }, { status: 403 }) };
   }
 
@@ -439,6 +416,8 @@ function createFileBodyStream(filePath: string, range?: { start: number; end: nu
         if (closed) return;
         try {
           controller.enqueue(new Uint8Array(chunk));
+          // A client slower than the disk must not make the whole file pile up in memory.
+          if ((controller.desiredSize ?? 1) <= 0) fileStream.pause();
         } catch {
           closed = true;
           fileStream.destroy();
@@ -462,6 +441,9 @@ function createFileBodyStream(filePath: string, range?: { start: number; end: nu
           // The response was already abandoned by the client.
         }
       });
+    },
+    pull() {
+      if (!closed) fileStream.resume();
     },
     cancel() {
       closed = true;
@@ -511,7 +493,7 @@ function streamFile(filePath: string, stat: fs.Stats, contentType: string, range
   // <img> preview embedding ignores them.
   if (contentType === "image/svg+xml") {
     headers["Content-Security-Policy"] =
-      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+      `default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; ${frameAncestorsDirective()}`;
     headers["Referrer-Policy"] = "no-referrer";
   }
 
@@ -635,8 +617,9 @@ export async function GET(
     // target, outside the roots. URL parsing already drops real `..` segments;
     // only an encoded slash inside a segment still carries one here. The
     // existing-path check refuses them too, but a file referenced by the
-    // session skips that check.
-    if (hasParentDirectorySegment(filePath)) {
+    // session skips that check. An NTFS stream suffix (`auth.json::$DATA`)
+    // opens the file while the credential check compares a different string.
+    if (hasParentDirectorySegment(filePath) || hasWindowsStreamSegment(filePath)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
     const requestedType = request.nextUrl.searchParams.get("type");
@@ -710,8 +693,8 @@ export async function GET(
         return NextResponse.json({ error: "Invalid text preview offset" }, { status: 400 });
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
-      const language = getLanguage(filePath);
-      return NextResponse.json({ ...chunk, language, size: stat.size, mtime: stat.mtime.toISOString() });
+      // No language: FileViewer names it from the path, with the table code fences use (#307).
+      return NextResponse.json({ ...chunk, size: stat.size, mtime: stat.mtime.toISOString() });
     }
 
     if (type === "download") {
@@ -744,7 +727,6 @@ export async function GET(
         size: stat.size,
         // The watch's `change` events carry the same pair (lib/file-version.ts).
         mtime: stat.mtime.toISOString(),
-        language: getLanguage(filePath),
         mime: imageMime || audioMime || videoMime || documentMime || "text/plain",
         previewKind: documentPreviewKind(filePath),
       });
@@ -774,7 +756,7 @@ export async function GET(
         headers: {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-cache",
-          "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+          "Content-Security-Policy": `default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; ${frameAncestorsDirective()}`,
           "Referrer-Policy": "no-referrer",
           "X-Content-Type-Options": "nosniff",
         },

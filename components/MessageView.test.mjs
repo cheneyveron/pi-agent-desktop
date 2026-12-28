@@ -14,6 +14,7 @@ const {
   getModelDisplayName,
   getTokenEstimateText,
   getToolCallInputText,
+  getToolPreview,
   replaceUserMessageText,
 } = await jiti.import("./MessageView.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
@@ -86,6 +87,32 @@ test("previews the first thinking line and reveals the full text with the saved 
     if (previousWindow === undefined) delete globalThis.window;
     else globalThis.window = previousWindow;
   }
+});
+
+test("a reply's terminal escape sequences are not shown as text (#1753)", () => {
+  const previousWindow = globalThis.window;
+  try {
+    for (const expanded of [false, true]) {
+      globalThis.window = { localStorage: { getItem: () => String(expanded) } };
+      const html = renderToStaticMarkup(React.createElement(
+        I18nProvider,
+        null,
+        React.createElement(ThinkingBlock, {
+          block: { type: "thinking", thinking: "\x1b[38;5;5mThinking:\x1b[39m \x1b[39m\x1b[2mInteresting: a plan\nSecond\x1b[22m line" },
+          blockIndex: 0,
+        }),
+      ));
+      assert.doesNotMatch(html, /\x1b|\[\d+(?:;\d+)*m/);
+      assert.match(html, /Thinking: Interesting: a plan/);
+      assert.equal(html.includes("Second line"), expanded);
+    }
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+  const answer = renderMessage({ role: "assistant", content: [{ type: "text", text: "\x1b[1mDone\x1b[0m: **ok**" }] });
+  assert.doesNotMatch(answer, /\x1b|\[\d+m/);
+  assert.match(answer, /Done: <strong>ok<\/strong>/);
 });
 
 test("shows deferred thinking previews without loading the full content", () => {
@@ -356,7 +383,8 @@ test("renders a provider error when the assistant message has no content", () =>
   });
 
   assert.match(html, /role="alert"/);
-  assert.match(html, /Error: OpenAI API error \(403\)/);
+  assert.match(html, /data-kind="auth"/);
+  assert.match(html, /OpenAI API error \(403\)/, "the provider's own words stay in the details");
   assert.match(html, /&lt;html&gt;request forbidden&lt;\/html&gt;/);
 });
 
@@ -417,7 +445,53 @@ test("renders partial assistant content before the provider error", () => {
   });
 
   assert.match(html, /Partial response/);
-  assert.match(html, /Error: Connection closed/);
+  assert.match(html, /data-kind="network"/);
+  assert.match(html, /Connection closed/);
+});
+
+test("a failed reply offers Retry only when it can run, and Model settings where that is the fix", () => {
+  const failure = (errorMessage) => ({ role: "assistant", provider: "openai", model: "gpt-test", content: [], stopReason: "error", errorMessage });
+  const limited = renderMessage(failure("429 Too many requests"), { onRetry() {}, onOpenModelSettings() {} });
+  assert.match(limited, />Retry</);
+  assert.doesNotMatch(limited, />Model settings</);
+  assert.match(renderMessage(failure("429 Too many requests"), { onRetry() {}, retryContinues: true }), />Continue</);
+  assert.match(renderMessage(failure("401 invalid api key"), { onOpenModelSettings() {} }), />Model settings</);
+  assert.doesNotMatch(renderMessage(failure("429 Too many requests")), />Retry</);
+  // Nothing is guessed about an error no rule knows: it is shown as it came.
+  const unknown = renderMessage(failure("400 roles must alternate"));
+  assert.match(unknown, /400 roles must alternate/);
+  assert.doesNotMatch(unknown, /<details/);
+});
+
+test("a stopped reply says Stopped, never the abort error its provider's client threw", () => {
+  for (const errorMessage of ["Request aborted", "This operation was aborted", "OpenAI Responses stream ended before a terminal response event"]) {
+    const html = renderMessage({
+      role: "assistant",
+      provider: "openai",
+      model: "gpt-test",
+      content: [{ type: "text", text: "Partial response" }],
+      stopReason: "aborted",
+      errorMessage,
+    });
+    assert.match(html, /Partial response/);
+    assert.match(html, />Stopped</);
+    assert.ok(!html.includes(errorMessage), errorMessage);
+  }
+
+  // Stopped while it streamed a tool call's arguments: the call never ran, so
+  // its card has no result, and the line under it says why.
+  const html = renderMessage({
+    role: "assistant",
+    provider: "anthropic",
+    model: "claude-test",
+    content: [
+      { type: "text", text: "Writing the file." },
+      { type: "toolCall", toolCallId: "call-stopped-write", toolName: "write", input: { path: "a.txt" } },
+    ],
+    stopReason: "aborted",
+    errorMessage: "This operation was aborted",
+  }, { toolResults: new Map() });
+  assert.ok(html.indexOf(">Stopped<") > html.indexOf("a.txt"));
 });
 
 test("marks persisted assistant messages with their source entry", () => {
@@ -833,4 +907,27 @@ test("a working step hides its thinking unless asked; an answer and a search hit
   assert.match(renderMessage({ ...base, content: [thinking, { type: "text", text: "Here is the answer." }] }), /Planning the next command/);
   assert.match(renderMessage({ ...base, content: [thinking, call] }, { searchBlock: thinking }), /Planning the next command/);
   assert.match(renderMessage({ ...base, content: [thinking, call] }, { isStreaming: true }), /Planning the next command/);
+});
+
+test("pi's read, edit, write and ls cards show the home folder as ~ (#1846)", () => {
+  const preview = (name, input) => getToolPreview({ type: "toolCall", toolCallId: "t", toolName: name, input });
+  assert.equal(preview("read", { path: "/Users/alex/repo/src/x.ts" }), "~/repo/src/x.ts");
+  assert.equal(preview("edit", { path: "/home/alex/repo/x.ts", edits: [] }), "~/repo/x.ts");
+  assert.equal(preview("write", { path: "/home/alex", content: "" }), "~");
+  assert.equal(preview("ls", { path: "/Users/alex/repo" }), "~/repo");
+  assert.equal(preview("read", { path: "/opt/repo/x.ts" }), "/opt/repo/x.ts");
+  assert.equal(preview("read", { path: "src/x.ts" }), "src/x.ts");
+  // Other tools, and a command, keep the path as written.
+  assert.equal(preview("mcp__fs__read", { path: "/Users/alex/repo/x.ts" }), "/Users/alex/repo/x.ts");
+  assert.equal(preview("bash", { command: "cat /Users/alex/repo/x.ts" }), "cat /Users/alex/repo/x.ts");
+});
+
+test("a tool is green only once it has succeeded", () => {
+  const message = { role: "assistant", provider: "p", model: "m", stopReason: "toolUse", content: [{ type: "toolCall", toolCallId: "c1", toolName: "bash", input: { command: "ls" } }] };
+  const color = (html) => html.match(/color:(var\(--[\w-]+\))[^>]*>bash</)?.[1];
+  const result = (isError) => new Map([["c1", { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [], isError }]]);
+  assert.equal(color(renderMessage(message, { toolsPending: true })), "var(--text-muted)");
+  assert.doesNotMatch(renderMessage(message, { toolsPending: true }), /rgba\(34,197,94/, "nor does its frame look successful");
+  assert.equal(color(renderMessage(message, { toolResults: result(false) })), "var(--success)");
+  assert.equal(color(renderMessage(message, { toolResults: result(true) })), "var(--danger)");
 });

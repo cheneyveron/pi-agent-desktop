@@ -1,16 +1,26 @@
 import {
   AGENT_EVENT_HEARTBEAT_MS,
+  isDroppableEvent,
   isEventIncludedInSnapshot,
   toClientAgentEvent,
   type AgentEventLike,
 } from "./agent-event-wire";
+import type { AgentRunStateFields } from "./agent-run-state";
 import type { DebugEventStream } from "./debug-types";
 
 export interface AgentEventStreamSession {
   readonly isStreaming: boolean;
   readonly streamingMessage: unknown;
   isAlive?(): boolean;
-  onEvent(listener: (event: AgentEventLike) => void): () => void;
+  isRunning?(): boolean;
+  /** What is under way (AgentSessionWrapper.runState()); `connected` carries it whole. */
+  runState?(): AgentRunStateFields;
+  isExtensionShutdownRequested?(): boolean;
+  onEvent(listener: (event: AgentEventLike, seq?: number) => void, options?: { replayHeld?: boolean }): () => void;
+  /** The session's event log (lib/agent-event-log.ts); a session without one is never resumed. */
+  readonly eventEpoch?: string;
+  readonly lastEventSeq?: number;
+  eventsSince?(epoch: string, seq: number): { seq: number; event: AgentEventLike }[] | null;
 }
 
 /**
@@ -46,22 +56,6 @@ let lastBackpressureLogAt = 0;
  */
 export const TOOL_UPDATE_COALESCE_MS = 150;
 
-/**
- * Whether a later event repairs this one if it is dropped. A `*_delta` only
- * extends a block that its `*_end` replaces with the authoritative content, and
- * `tool_execution_update` carries the whole partial result, which the next update
- * or `tool_execution_end` supersedes. `*_start` / `*_end` are never dropped: the
- * client's stream reducer creates and finalizes blocks from them.
- */
-function isDroppableEvent(event: AgentEventLike): boolean {
-  if (event.type === "tool_execution_update") return true;
-  if (event.type !== "message_update") return false;
-  const update = event.assistantMessageEvent;
-  return typeof update === "object"
-    && update !== null
-    && typeof (update as { type?: unknown }).type === "string"
-    && (update as { type: string }).type.endsWith("_delta");
-}
 function resolveBacklogLimitBytes(): number {
   const raw = Number(process.env.PI_WEB_SSE_BACKLOG_LIMIT_BYTES);
   return Number.isFinite(raw) && raw >= 64 * 1024 ? raw : DEFAULT_BACKLOG_LIMIT_BYTES;
@@ -157,6 +151,19 @@ export function countAgentEventStreams(): number {
   return activeStreamClosers.size;
 }
 
+/**
+ * The error this stream ends a response with on purpose (shutdown, a client too far behind).
+ * Named `AbortError` because that is the only name Next's `pipeToNodeResponse` treats as a
+ * normal end: it still destroys the socket with it (the destination writer's `abort`), but
+ * returns instead of rethrowing it as "failed to pipe response", which `onRequestError`
+ * would report as a server error although nothing failed.
+ */
+export function agentEventStreamClosedError(message: string): Error {
+  const error = new Error(message);
+  error.name = "AbortError";
+  return error;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -172,6 +179,8 @@ export function createAgentEventStream(
   sessionId: string,
   sessionPromise: Promise<AgentEventStreamSession>,
   meta?: { holder?: string | null; address?: string | null; client?: string | null },
+  /** The page's last seen event (`?resume=<epoch>:<seq>`): replay what came after it if the log still can. */
+  resume?: { epoch: string; seq: number } | null,
 ): ReadableStream<Uint8Array> {
   let cancelStream: (closeController: boolean | "error") => void = () => {};
 
@@ -206,7 +215,7 @@ export function createAgentEventStream(
         unsubscribe = null;
         if (abortHandler) req.signal.removeEventListener("abort", abortHandler);
         if (closeController === "error") {
-          try { controller.error(reason ?? new Error("pi-web server shutting down")); } catch { /* already closed */ }
+          try { controller.error(reason ?? agentEventStreamClosedError("pi-web server shutting down")); } catch { /* already closed */ }
         } else if (closeController) {
           try { controller.close(); } catch { /* stream already closed */ }
         }
@@ -245,7 +254,7 @@ export function createAgentEventStream(
           logBackpressure(sessionId, queuedBytes, backlogLimitBytes, droppedEvents, true);
           cleanup(
             "error",
-            new Error(`pi-web agent event stream closed: client backlog exceeded ${Math.round(backlogLimitBytes / 1024)} KB`),
+            agentEventStreamClosedError(`pi-web agent event stream closed: client backlog exceeded ${Math.round(backlogLimitBytes / 1024)} KB`),
           );
           return;
         }
@@ -281,41 +290,52 @@ export function createAgentEventStream(
         }
         encode(clientEvent, { droppable: isDroppableEvent(clientEvent) });
       };
-      const forwardEvent = (event: AgentEventLike, snapshot: unknown) => {
+      // `seq` rides on the event so the page knows where to resume; replayed held requests have none.
+      const withSeq = (clientEvent: AgentEventLike, seq: number | undefined): AgentEventLike => (
+        seq === undefined ? clientEvent : { ...clientEvent, seq }
+      );
+      const forwardEvent = (event: AgentEventLike, snapshot: unknown, seq?: number) => {
         if (isEventIncludedInSnapshot(event, snapshot)) return;
         const clientEvent = toClientAgentEvent(event);
-        if (clientEvent) sendClientEvent(clientEvent);
+        if (clientEvent) sendClientEvent(withSeq(clientEvent, seq));
       };
 
       const publishSession = async () => {
         try {
           const session = await sessionPromise;
           if (closed) return;
-          if (session.isAlive && !session.isAlive()) {
+          if (session.isAlive && !session.isAlive() && !session.isExtensionShutdownRequested?.()) {
             cleanup(true);
             return;
           }
 
-          const bufferedEvents: AgentEventLike[] = [];
+          const bufferedEvents: { event: AgentEventLike; seq?: number }[] = [];
           let snapshotPublished = false;
-          const handleEvent = (event: AgentEventLike) => {
+          // Read together with the subscription below, in the same tick: no event falls between.
+          const replay = resume && session.eventEpoch !== undefined ? session.eventsSince?.(resume.epoch, resume.seq) ?? null : null;
+          const handleEvent = (event: AgentEventLike, seq?: number) => {
+            if (event.type === "session_ended") {
+              encode(event);
+              cleanup(true);
+              return;
+            }
             if (event.type === "session_shutdown") {
               cleanup(true);
               return;
             }
             if (!snapshotPublished) {
-              bufferedEvents.push(event);
+              bufferedEvents.push({ event, seq });
               return;
             }
-            forwardEvent(event, snapshot);
+            forwardEvent(event, snapshot, seq);
           };
 
-          const stopListening = session.onEvent(handleEvent);
+          const stopListening = session.onEvent(handleEvent, replay ? { replayHeld: false } : undefined);
           if (closed) {
             stopListening();
             return;
           }
-          if (session.isAlive && !session.isAlive()) {
+          if (session.isAlive && !session.isAlive() && !session.isExtensionShutdownRequested?.()) {
             stopListening();
             cleanup(true);
             return;
@@ -323,18 +343,44 @@ export function createAgentEventStream(
           unsubscribe = stopListening;
 
           const snapshot = session.streamingMessage;
-          encode({
-            type: "connected",
-            sessionId,
-            isStreaming: session.isStreaming,
-            // onEvent() has just replayed every request the session still holds,
-            // so a reconnecting client can drop the ones closed while it was away.
-            pendingExtensionUiIds: bufferedEvents
-              .filter((event) => event.type === "extension_ui_request" && typeof event.id === "string")
-              .map((event) => event.id as string),
-          });
-          info.connectedAt = Date.now();
-          for (const event of bufferedEvents) forwardEvent(event, snapshot);
+          const eventLog = session.eventEpoch !== undefined
+            ? { epoch: session.eventEpoch, seq: session.lastEventSeq ?? 0 }
+            : {};
+          if (replay) {
+            // Resumed: the page keeps what it has and hears what it missed, in order, then the
+            // streaming reply whole, which repairs the deltas the log does not keep.
+            encode({
+              type: "connected",
+              sessionId,
+              resumed: true,
+              isStreaming: session.isStreaming,
+              running: session.isRunning?.() ?? session.isStreaming,
+              ...(session.runState ? { runState: session.runState() } : {}),
+              ...eventLog,
+            });
+            info.connectedAt = Date.now();
+            for (const { seq, event } of replay) sendClientEvent(withSeq(event, seq));
+          } else {
+            encode({
+              type: "connected",
+              sessionId,
+              isStreaming: session.isStreaming,
+              // isStreaming (pi's run) is false in a compaction outside a run and while a prompt
+              // is still being admitted; isRunning() covers both.
+              running: session.isRunning?.() ?? session.isStreaming,
+              // What is under way, read by readConnectedRunActivity(): `running` alone made a page
+              // reconnecting during a manual /compact show a run that never settled.
+              ...(session.runState ? { runState: session.runState() } : {}),
+              ...eventLog,
+              // onEvent() has just replayed every request the session still holds,
+              // so a reconnecting client can drop the ones closed while it was away.
+              pendingExtensionUiIds: bufferedEvents
+                .filter(({ event }) => event.type === "extension_ui_request" && typeof event.id === "string")
+                .map(({ event }) => event.id as string),
+            });
+            info.connectedAt = Date.now();
+          }
+          for (const { event, seq } of bufferedEvents) forwardEvent(event, snapshot, seq);
           if (snapshot !== undefined && snapshot !== null) {
             forwardEvent({ type: "message_start", message: snapshot }, undefined);
           }

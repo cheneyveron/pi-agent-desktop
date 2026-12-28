@@ -8,6 +8,7 @@ import {
   isApiRequestAllowed,
   isApiRequestHostAllowed,
 } from "@/lib/request-security";
+import { pageFramingHeaders } from "@/lib/frame-ancestors";
 import {
   isRemoteAccessHost,
   isTailscaleFunnelRequest,
@@ -32,9 +33,22 @@ function tooManyAttempts(retryAfterMs: number): NextResponse {
   });
 }
 
+function isApiPath(pathname: string): boolean {
+  return pathname === "/api" || pathname.startsWith("/api/");
+}
+
 export function proxy(request: NextRequest) {
-  const isApiRequest = request.nextUrl.pathname === "/api"
-    || request.nextUrl.pathname.startsWith("/api/");
+  const response = routeRequest(request);
+  // Every page answer, the redirects and refusals included, says who may
+  // frame it; see lib/frame-ancestors.ts. API answers are not pages.
+  if (!isApiPath(request.nextUrl.pathname)) {
+    for (const [key, value] of pageFramingHeaders()) response.headers.set(key, value);
+  }
+  return response;
+}
+
+function routeRequest(request: NextRequest): NextResponse {
+  const isApiRequest = isApiPath(request.nextUrl.pathname);
   const isTrustedRequest = isApiRequest
     ? isApiRequestAllowed(request)
     : isApiRequestHostAllowed(request);
@@ -114,11 +128,20 @@ export function proxy(request: NextRequest) {
       }
       return NextResponse.redirect(loginUrl);
     }
+    // The login page shares the root layout, whose <link> asks for the user's stylesheet.
+    // A Basic challenge on it makes browsers open their own password dialog over the
+    // form, so it gets an empty sheet. Sec-Fetch-* cannot tell that request apart:
+    // browsers leave it out over plain http on a LAN. A Basic client still signs in.
+    if (request.nextUrl.pathname === "/api/custom-css" && request.method === "GET" && !authorization) {
+      return new NextResponse("", {
+        headers: { "Cache-Control": "no-store", "Content-Type": "text/css; charset=utf-8" },
+      });
+    }
     return new NextResponse("Authentication required", {
       status: 401,
       headers: {
         "Cache-Control": "no-store",
-        "WWW-Authenticate": 'Basic realm="Pi Web", charset="UTF-8"',
+        "WWW-Authenticate": 'Basic realm="Pi Agent", charset="UTF-8"',
       },
     });
   }

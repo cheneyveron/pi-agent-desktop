@@ -147,13 +147,33 @@ test("keeps one-line widgets compact but expandable", () => {
   assert.doesNotMatch(html, /<pre/);
 });
 
-test("keeps empty widgets non-interactive", () => {
+test("hides widgets that render no lines, as pi's TUI does", () => {
+  assert.equal(
+    renderWidgets({
+      widgets: [{ key: "empty-widget", lines: [], placement: "aboveEditor" }],
+    }),
+    "",
+  );
+
   const html = renderWidgets({
-    widgets: [{ key: "empty-widget", lines: [], placement: "aboveEditor" }],
+    widgets: [
+      { key: "empty-widget", lines: [], placement: "aboveEditor" },
+      { key: "shown", lines: ["ready"], placement: "aboveEditor" },
+    ],
+  });
+  assert.doesNotMatch(html, /empty-widget/);
+  assert.match(html, /title="shown - Above editor widget/);
+});
+
+test("skips blank widgets when choosing the one expanded by default", () => {
+  const html = renderWidgets({
+    widgets: [
+      { key: "spacer", lines: ["", " "], placement: "aboveEditor" },
+      { key: "compact", lines: ["first", "second"], placement: "aboveEditor" },
+    ],
   });
 
-  assert.match(html, /<div class="extension-widget-trigger/);
-  assert.doesNotMatch(html, /<button/);
-  assert.doesNotMatch(html, /aria-expanded/);
-  assert.match(html, /title="empty-widget - Above editor widget"/);
+  assert.doesNotMatch(html, /spacer/);
+  assert.match(html, /first\nsecond/);
+  assert.match(html, /aria-expanded="true"/);
 });

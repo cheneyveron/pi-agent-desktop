@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getFileIcon } from "./FileIcons";
 import { useI18n } from "@/hooks/useI18n";
+import type { FileLineRange } from "@/lib/file-links";
 import type { FileViewerDisplayMode, FileViewerState } from "@/lib/file-viewer-state";
 
 export interface Tab {
@@ -16,11 +17,15 @@ export interface Tab {
   initialDisplayMode?: FileViewerDisplayMode;
   /** PDF page requested by the link that opened this tab (`#page=N`). */
   page?: number;
+  /** Lines requested by the link that opened this tab (`:42`, `:10-20`); dropped once its viewer reports. */
+  lines?: FileLineRange;
   viewerState?: FileViewerState;
   viewerRevision?: number;
 }
 
 interface Props {
+  /** The tab list's accessible name. */
+  label?: string;
   tabs: Tab[];
   activeTabId: string;
   onSelectTab: (id: string) => void;
@@ -30,7 +35,7 @@ interface Props {
   onReorderTab?: (source: string, target: string, after: boolean) => void;
 }
 
-export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onNewTerminal, onReorderTab }: Props) {
+export function TabBar({ label = "Open files", tabs, activeTabId, onSelectTab, onCloseTab, onNewTerminal, onReorderTab }: Props) {
   const { t } = useI18n();
   const barRef = useRef<HTMLDivElement>(null);
   const draggedId = useRef<string | null>(null);
@@ -83,7 +88,7 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onNewTermin
   }, []);
 
   return (
-    <div ref={barRef} className="file-tab-bar" role="tablist" aria-label="Open files">
+    <div ref={barRef} className="file-tab-bar" role="tablist" aria-label={label}>
       {tabs.map((tab) => {
         const isActive = tab.id === activeTabId;
         return (

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { resolveSessionPath } from "@/lib/session-reader";
-import { startRpcSession, getRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
+import { startRpcSession, getRpcSession, evictStaleRpcSession, setRpcSessionTools } from "@/lib/rpc-manager";
 import { getComposerQueueVersion, getPendingComposerMessages } from "@/lib/composer-queue";
 import { cwdMissingBody, missingCwdFromBody } from "@/lib/missing-cwd";
+import { readRelayMark } from "@/lib/relay/mark";
+import { recordUsage } from "@/lib/telemetry/store";
 
 // POST /api/agent/[id] - Send a command to an existing session
 export async function POST(
@@ -16,6 +18,8 @@ export async function POST(
   try {
     const body = await req.json() as { type: string; [key: string]: unknown };
     commandType = typeof body.type === "string" ? body.type : undefined;
+    // A paired phone (Settings › Remote relay) sending a prompt; proxy.ts already refused forged marks.
+    if (commandType === "prompt" && readRelayMark(req)) recordUsage("relay.prompt");
     const requestedToolNames = body.toolNames;
     if (
       requestedToolNames !== undefined
@@ -24,6 +28,11 @@ export async function POST(
       throw new Error("toolNames must be an array of strings");
     }
     const toolNames = requestedToolNames as string[] | undefined;
+
+    // A command that writes hangs its entry off the wrapper's leaf, so a wrapper the file has
+    // moved past (the pi CLI appended to this session and quit) must go first: it would orphan
+    // what the CLI wrote since, and the page would regress to the point it last wrote.
+    evictStaleRpcSession(id, body.type);
 
     // Fast path: already-running session
     const existing = getRpcSession(id);
@@ -64,13 +73,14 @@ export async function POST(
   } catch (error) {
     // Read by its fields: the wrapper that threw may come from another route's bundle.
     const missingCwd = missingCwdFromBody(error);
+    const status = (error as { status?: number })?.status;
     return NextResponse.json({
       error: error instanceof Error ? error.message : String(error),
       ...(missingCwd ? cwdMissingBody(missingCwd) : {}),
       ...(commandType === "prompt" && !promptAccepted
         ? { code: "prompt_rejected", accepted: false }
         : {}),
-    }, { status: 500 });
+    }, { status: status === 404 ? status : 500 });
   }
 }
 

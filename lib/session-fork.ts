@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "crypto";
 import { existsSync, readFileSync, writeFileSync } from "fs";
+import { dirname } from "path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { replaceFileAtomicSync } from "./atomic-file";
 import { forkSessionName, sessionDisplayTitle } from "./session-fork-name";
 import { scanSessionFileInfo } from "./session-list-scanner";
 import { readSubagentRun } from "./subagents";
@@ -98,7 +100,8 @@ export function createSideSession(
   const pin = copy.toolSelection && createSessionToolSelectionEntry(copy.toolSelection, `side-tools-${randomUUID()}`, leaf.id);
   const boundary = createSideBoundaryEntry(`side-boundary-${randomUUID()}`, pin?.id ?? leaf.id);
   const added = [...(pin ? [pin] : []), boundary].map((entry) => JSON.stringify(entry));
-  writeFileSync(copy.path, [header, JSON.stringify(metadata), JSON.stringify(firstEntry), ...rest, ...added].join("\n") + "\n", { encoding: "utf8" });
+  // Atomic: a crash mid-write would otherwise leave a session file cut in half.
+  replaceFileAtomicSync(copy.path, [header, JSON.stringify(metadata), JSON.stringify(firstEntry), ...rest, ...added].join("\n") + "\n");
   return { sessionId: copy.sessionId, path: copy.path };
 }
 
@@ -114,7 +117,9 @@ function copySessionBranch(
       ? new SessionForkError("unsaved", "This session has not been saved yet. Send a message before forking it.")
       : new SessionForkError("not_found", "Session not found");
   }
-  const manager = SessionManager.open(sourcePath);
+  // The copy goes beside the source: since pi 1.8 open() without a sessionDir
+  // would put it in the default folder of the session's cwd instead.
+  const manager = SessionManager.open(sourcePath, dirname(sourcePath));
   const leafId = live ? liveLeafId : manager.getLeafId();
   if (!leafId) throw new SessionForkError("empty", "Nothing to fork: the session has no messages");
   // The wrapper's leaf is an entry not written yet.

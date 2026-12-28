@@ -34,7 +34,7 @@ function normalizePort(value) {
   return String(port);
 }
 
-function getHelpText() {
+function getHelpText({ allowRestart = false } = {}) {
   return `Usage: pi-web [options]
 
 Start the Pi Web UI server.
@@ -43,7 +43,7 @@ Options:
   -p, --port <port>          Server port (default: 30141, or PORT)
   -H, --hostname <host>      Bind hostname (default: 127.0.0.1, or PI_WEB_HOSTNAME)
       --no-open              Do not open a browser automatically
-  -v, --verbose              Show detailed terminal diagnostics (no payloads)
+${allowRestart ? "      --restart              Stop this checkout's dev server if it holds the port\n" : ""}  -v, --verbose              Show detailed terminal diagnostics (no payloads)
   -h, --help                 Show this help message and exit
 
 Environment:
@@ -54,19 +54,20 @@ Environment:
   PI_WEB_PASSWORD            Enable browser password login and API Basic Auth
   PI_WEB_ALLOW_UNAUTHENTICATED  Set to 1 to listen beyond loopback without a password
   PI_WEB_ALLOWED_HOSTS       Extra exact proxy/custom hostnames, comma-separated
+  PI_WEB_FRAME_ANCESTORS     Other origins allowed to embed Pi Web in an iframe, comma-separated
   PI_WEB_SKIP_VERSION_CHECK  Set to 1 to disable Pi Web update checks
   PI_WEB_IDLE_TIMEOUT_MS     Session idle timeout in ms (0 disables; default 600000)
   PI_WEB_SHUTDOWN_DEADLINE_MS  Shutdown wait for extensions in ms (default 5000)
 `;
 }
 
-function parseLaunchOptions(args = process.argv.slice(2), env = process.env) {
+function parseLaunchOptions(args = process.argv.slice(2), env = process.env, { allowRestart = false } = {}) {
   let values;
   let positionals;
   try {
     ({ values, positionals } = parseArgs({
       args,
-      options: CLI_OPTIONS,
+      options: allowRestart ? { ...CLI_OPTIONS, restart: { type: "boolean" } } : CLI_OPTIONS,
       strict: true,
       allowPositionals: true,
     }));
@@ -89,6 +90,7 @@ function parseLaunchOptions(args = process.argv.slice(2), env = process.env) {
 
   return {
     help: false,
+    ...(allowRestart ? { restart: Boolean(values.restart) } : {}),
     port: normalizePort(values.port ?? env.PORT ?? "30141"),
     hostname: values.hostname ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1",
     openBrowser: !values["no-open"] && !isEnabled(env.PI_WEB_NO_OPEN),

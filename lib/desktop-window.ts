@@ -1,3 +1,7 @@
+// Imported statically: as a chunk of its own it waited behind the packaged
+// server's busy start, and until then the title bar's buttons did nothing (#373).
+import { getCurrentWindow } from "@tauri-apps/api/window";
+
 export type DesktopPlatform = "macos" | "windows" | "linux" | null;
 
 /** Best-effort OS family for the desktop shell, used to pick window-chrome styling. */
@@ -11,27 +15,22 @@ export function getDesktopPlatform(): DesktopPlatform {
 }
 
 export async function minimizeWindow(): Promise<void> {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
   await getCurrentWindow().minimize();
 }
 
 export async function toggleMaximizeWindow(): Promise<void> {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
   await getCurrentWindow().toggleMaximize();
 }
 
 export async function startDraggingWindow(): Promise<void> {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
   await getCurrentWindow().startDragging();
 }
 
 export async function closeWindow(): Promise<void> {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
   await getCurrentWindow().close();
 }
 
 export async function isWindowMaximized(): Promise<boolean> {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
   return getCurrentWindow().isMaximized();
 }
 

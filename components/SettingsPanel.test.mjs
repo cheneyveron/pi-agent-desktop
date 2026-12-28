@@ -50,6 +50,14 @@ test("keeps one settings surface per concern — no desktop tab duplicating Gene
   assert.match(panelSource, /PRODUCT_NAME/);
 });
 
+test("uses a browser-appropriate tagline outside the Tauri desktop shell", () => {
+  assert.match(panelSource, /isTauriDesktop\(\) \? "appSettings\.tagline" : "appSettings\.webTagline"/);
+  assert.ok(enMessages["appSettings.webTagline"]);
+  assert.doesNotMatch(enMessages["appSettings.webTagline"], /desktop app/i);
+  assert.ok(zhMessages["appSettings.webTagline"]);
+  assert.doesNotMatch(zhMessages["appSettings.webTagline"], /桌面\s*App/i);
+});
+
 test("Settings › MCP works without a project, and only project sections fall back to General", () => {
   // Mounted with or without a cwd, and remounted when the project changes.
   assert.match(panelSource, /\{sectionHost\("mcp", <McpConfig embedded key=\{cwd \?\? ""\} cwd=\{cwd\} [^\n]*onClose=\{onClose\} \/>\)\}/);
@@ -147,8 +155,8 @@ test("trusting from Settings › MCP reloads, in place, the other mounted sectio
   // Agents: only the model list (GET /api/models leaves out an untrusted project's extensions).
   assert.match(agents, /const response = await fetch\(`\/api\/models\?cwd=\$\{encodeURIComponent\(cwd\)\}`[\s\S]*?\}, \[cwd, trustKey\]\);/);
   // Models reads models.json, auth and enabledModels, none of which follows trust.
-  // Its only other prop links the Code mode note of "Classifier & image models" to Settings › MCP.
-  assert.match(panelSource, /sectionHost\("models", <ModelsConfig embedded cwd=\{cwd\} onClose=\{onClose\} onOpenMcp=\{\(\) => activateSection\("mcp"\)\} \/>\)/);
+  // Its other props open the provider picker from the composer and link the Code mode note of "Classifier & image models" to Settings › MCP.
+  assert.match(panelSource, /sectionHost\("models", <ModelsConfig embedded cwd=\{cwd\} addProviderOnOpen=\{addProviderOnOpen\} onClose=\{onClose\} onOpenMcp=\{\(\) => activateSection\("mcp"\)\} \/>\)/);
 });
 
 test("offers five palettes and system theme selection with native radios", () => {
@@ -215,7 +223,7 @@ test("uses top navigation on desktop and a drill-down of full-screen levels on a
   // The phone header is upstream's Back | title | close grid; the picker's overrides are gone.
   assert.doesNotMatch(nativeThemeSource, /settings-mobile-section-picker/);
   assert.doesNotMatch(panelSource, /width: isMobile \? "100%" : 188/);
-  assert.match(panelSource, /<main ref=\{mainRef\} className="settings-dialog-main">/);
+  assert.match(panelSource, /<div ref=\{mainRef\} className="settings-dialog-main">/);
   assert.doesNotMatch(panelSource, /<style>/);
   assert.doesNotMatch(panelSource, /style=\{\{/);
 });
@@ -270,4 +278,15 @@ test("lists the sections in a left pane on every desktop platform, icons only in
   // One tab stop; arrow keys, Home and End move within the list.
   assert.match(panelSource, /tabIndex=\{selected \? 0 : -1\}/);
   assert.match(panelSource, /onKeyDown=\{moveSectionFocus\}/);
+});
+
+test("no way out of Settings dismisses it while a desktop update installs", () => {
+  // The update relaunches the app; closing Settings mid-install left the user with
+  // no progress and no error. The guard sits in onClose itself, so the × button,
+  // Escape, the backdrop and every embedded panel's Close all go through it.
+  const panel = panelSource.slice(panelSource.indexOf("export function SettingsPanel("));
+  assert.match(panel, /const onClose = useCallback\(\(\) => \{\s*if \(busy\) return;\s*dropHistory\(\);\s*closeSettings\(\);\s*\}, \[busy, closeSettings, dropHistory\]\);/);
+  assert.equal(panel.match(/closeSettings\(/g).length, 1, "close Settings only through onClose");
+  assert.match(panel, /onBusyChange=\{setBusy\}/);
+  assert.match(panelSource, /<AppUpdatesSection onBusyChange=\{onBusyChange\} \/>/);
 });
