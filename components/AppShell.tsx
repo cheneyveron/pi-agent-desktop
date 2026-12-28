@@ -31,8 +31,6 @@ const FileViewer = dynamic(() => import("./FileViewer").then((m) => m.FileViewer
 const FileExplorer = dynamic(() => import("./FileExplorer").then((m) => m.FileExplorer), { ssr: false });
 const TasksView = dynamic(() => import("./tasks/TasksView").then((m) => m.TasksView), { ssr: false });
 const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m) => m.ScheduledView), { ssr: false });
-const MainSessionView = dynamic(() => import("./main-session/MainSessionView").then((m) => m.MainSessionView), { ssr: false });
-const MainSessionTurnedOff = dynamic(() => import("./main-session/MainSessionView").then((m) => m.MainSessionTurnedOff), { ssr: false });
 import { openFileTab, saveFileViewerState } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
@@ -121,18 +119,15 @@ import { getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session
 import { createSideChat, deleteSideChat } from "@/lib/side-chat-client";
 import { addSideTab, pruneSideTabs, readSideTabs, SIDE_TABS_KEY, writeSideTabs, type SideTab } from "@/lib/side-tabs";
 import { getLastSettingsSection, type SettingsSection } from "@/lib/settings-navigation";
-import { MAIN_SESSION_NOTIFICATION_ID, MAIN_SESSION_OPEN_EVENT } from "@/lib/main-session-client";
-import { useMainSessionNotifications } from "@/hooks/useMainSessionNotifications";
-import { useMainSessionSettings } from "@/hooks/useMainSessionSettings";
 import { archivedProjectRootFor, restoreProjectRoot } from "@/lib/archived-projects";
 import { getProjectDisplayName } from "@/lib/project-display";
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 /** A page covering the chat area, named by `?view=`. */
-type WorkspaceView = "tasks" | "scheduled" | "artifacts" | "main" | null;
+type WorkspaceView = "tasks" | "scheduled" | "artifacts" | null;
 
 function parseWorkspaceView(value: string | null | undefined): WorkspaceView {
-  return value === "tasks" || value === "scheduled" || value === "artifacts" || value === "main" ? value : null;
+  return value === "tasks" || value === "scheduled" || value === "artifacts" ? value : null;
 }
 type AutoNameStatus =
   | { kind: "idle" }
@@ -220,12 +215,6 @@ export function AppShell() {
   const tasksOpen = workspaceView === "tasks";
   const scheduledOpen = workspaceView === "scheduled";
   const artifactsOpen = workspaceView === "artifacts";
-  const mainSessionOpen = workspaceView === "main";
-  // Settings › Main session (off by default): off hides the sidebar row, 需要你 and the page.
-  const mainSessionSettings = useMainSessionSettings();
-  const mainSessionEnabled = mainSessionSettings.settings.enabled;
-  // The task the main-session page locates (`?view=main&task=`).
-  const [mainSessionTask, setMainSessionTask] = useState<string | null>(() => searchParams?.get("task") ?? null);
   const pageOpen = workspaceView !== null;
   // Read by restoreWorkspaceContext and handleSelectSession; those identities
   // must not change when a page opens.
@@ -1483,23 +1472,6 @@ export function AppShell() {
     setScheduledFocus((current) => ({ taskId, seq: (current?.seq ?? 0) + 1 }));
     openWorkspaceView("scheduled");
   }, [openWorkspaceView]);
-  const handleOpenMainSession = useCallback((taskId?: string) => {
-    setWorkspaceView("main");
-    setMainSessionTask(taskId ?? null);
-    if (isMobile) setSidebarOpen(false);
-    const target = `?view=main${taskId ? `&task=${encodeURIComponent(taskId)}` : ""}`;
-    if (window.location.search !== target) router.replace(target, { scroll: false });
-  }, [isMobile, router]);
-  // A note or close-out card inside a session asks for the page through a window event.
-  useEffect(() => {
-    const onOpen = (event: Event) => handleOpenMainSession((event as CustomEvent<{ task?: string }>).detail?.task);
-    window.addEventListener(MAIN_SESSION_OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(MAIN_SESSION_OPEN_EVENT, onOpen);
-  }, [handleOpenMainSession]);
-  const handleMainSessionStarted = useCallback((sessionId: string) => {
-    setRefreshKey((k) => k + 1);
-    void handleOpenSession(sessionId);
-  }, [handleOpenSession]);
   const handleOpenArtifacts = useCallback(() => openWorkspaceView("artifacts"), [openWorkspaceView]);
 
   // Validated and allow-listed like any project pick, which /api/models needs for the new folder.
@@ -1618,10 +1590,6 @@ export function AppShell() {
   const openNotifiedSessionRef = useRef<(sessionId: string) => void>(() => {});
   useEffect(() => {
     openNotifiedSessionRef.current = (sessionId) => {
-      if (sessionId === MAIN_SESSION_NOTIFICATION_ID) {
-        handleOpenMainSession();
-        return;
-      }
       if (selectedSession?.id === sessionId) return;
       void resolveSessionById(sessionId).then((session) => {
         if (session) handleSelectSession(session);
@@ -1629,8 +1597,6 @@ export function AppShell() {
     };
   });
   useEffect(() => onDesktopNotificationClicked((sessionId) => openNotifiedSessionRef.current(sessionId)), []);
-  // A new daily digest from the main session: one desktop notification, opening its page.
-  useMainSessionNotifications(mainSessionEnabled);
 
   const handleAttentionNeeded = useCallback((request: BlockingExtensionUiRequest) => {
     if (isHiddenRelation(selectedSession?.relation)) return;
@@ -2116,8 +2082,6 @@ export function AppShell() {
     ? translate("tasks.title")
     : scheduledOpen
     ? translate("scheduled.title")
-    : mainSessionOpen
-      ? translate("mainSession.title")
     : artifactsOpen
       ? translate("artifacts.page.title")
     : selectedSession
@@ -2130,9 +2094,7 @@ export function AppShell() {
       : showChat
         ? translate(isChatWorkspaceActive ? "sidebar.newChatTitle" : "appshell.newTask")
         : PRODUCT_NAME;
-  const topBarSubtitle = mainSessionOpen
-    ? translate("mainSession.subtitle")
-    : pageOpen
+  const topBarSubtitle = pageOpen
     ? ""
     : isChatWorkspaceActive
       ? translate("workspace.chatTitle")
@@ -2221,9 +2183,6 @@ export function AppShell() {
         onBackgroundTaskDone={handleBackgroundTaskDone}
         onRunningSessionIdsChange={handleRunningSessionIdsChange}
         onSessionsChange={handleSessionsChange}
-        onOpenMainSession={mainSessionEnabled ? handleOpenMainSession : undefined}
-        mainSessionOpen={mainSessionOpen}
-        onMainSessionStarted={handleMainSessionStarted}
         onOpenTasks={handleOpenTasks}
         tasksOpen={tasksOpen}
         onOpenScheduled={handleOpenScheduled}
@@ -3256,25 +3215,6 @@ export function AppShell() {
             onBrowseFolder={desktopMode ? handleBrowseScheduledFolder : undefined}
             onOpenSession={async (sessionId) => {
               // handleOpenSession only logs a failure; this page has to tell the user.
-              const known = sessionCatalog.some((s) => s.id === sessionId && !s.transient);
-              if (!known) {
-                const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" }).catch(() => null);
-                if (!response?.ok) return false;
-              }
-              await handleOpenSession(sessionId);
-              return true;
-            }}
-          />
-        )}
-        {mainSessionOpen && mainSessionSettings.loaded && !mainSessionEnabled && (
-          <MainSessionTurnedOff onOpenSettings={() => openSettingsSection("mainSession")} />
-        )}
-        {mainSessionOpen && mainSessionEnabled && (
-          <MainSessionView
-            focusTask={mainSessionTask}
-            fallbackCwd={isChatWorkspaceActive ? null : selectedSession?.cwd ?? newSessionCwd ?? activeCwd}
-            onSessionStarted={handleMainSessionStarted}
-            onOpenSession={async (sessionId) => {
               const known = sessionCatalog.some((s) => s.id === sessionId && !s.transient);
               if (!known) {
                 const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" }).catch(() => null);

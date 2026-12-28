@@ -28,7 +28,7 @@ export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
 import { IDLE_SESSION_CAP_GRACE_MS, selectIdleSessionsToEvict, type IdleSessionCandidate, type IdleSessionCapLimits } from "./idle-session-cap";
-import type { AgentSession, InlineExtension, LoadExtensionsResult, SlashCommandInfo } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, LoadExtensionsResult, SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import { PRODUCT_NAME } from "./branding";
 import type { AgentSessionLike, ExtensionUiContextLike, NavigateTreeOptions, ToolInfo } from "./pi-types";
 import type {
@@ -80,12 +80,6 @@ import { createExactSystemPromptExtension } from "./exact-system-prompt";
 import { createArtifactGuideExtension } from "./artifact-guide-extension";
 import { createScheduledTasksExtension } from "./scheduled-tasks-extension";
 import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
-import { isMainSessionDisabled, mainSessionUrl, replayCloseoutOutbox } from "./closeout-extension";
-import { MAIN_SESSION_NOTE_PREFIX, MAIN_SESSION_NOTE_TYPE, type MainSessionNoteDetails } from "./closeout-types";
-import { startMainSessionStream, type MainSessionContinueEvent, type MainSessionStream } from "./main-session-insert-client";
-import { readMainSessionSettings } from "./main-session-settings";
-import { getPiWebSettingsPath } from "./artifact-settings";
-import { createMainSessionGateExtension } from "./main-session-gate";
 import type { McpHost } from "./mcp-host";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
@@ -261,8 +255,6 @@ type ExtensionUiRequestBody = Record<string, unknown> & {
 type WrapperMcpHost = Pick<McpHost, "prepareForPrompt" | "dispose"> & Partial<Pick<McpHost, "debugSnapshot">>;
 
 type AgentSessionWrapperOptions = {
-  /** Shared with the write gate extension: true while the running turn was started by the main session. */
-  mainSessionGate?: { gated: boolean };
   exactSystemPrompt?: () => string;
   chatOnly?: boolean;
   /** A non-project chat. Chats reject tool commands, and shell commands unless unlocked. */
@@ -496,7 +488,6 @@ export class AgentSessionWrapper {
   private retrying = false;
   private lastFinishedRun: AgentTaskSnapshot["lastRun"] = null;
   private lastRunSummary = "";
-  private readonly mainSessionGate?: { gated: boolean };
   private readonly mcpHost?: WrapperMcpHost;
   private readonly chatOnlyExtensionModel?: { provider: string; id: string };
   private readonly sideChat: boolean;
@@ -545,7 +536,6 @@ export class AgentSessionWrapper {
       chatUnlocked: options.chatUnlocked,
     });
     this.chatFolder = options.chatFolder === true;
-    this.mainSessionGate = options.mainSessionGate;
     this.onAgentRunComplete = options.onAgentRunComplete;
     this.onAttentionNeeded = options.onAttentionNeeded;
     this.onDirectTurnSettled = options.onDirectTurnSettled;
@@ -651,41 +641,6 @@ export class AgentSessionWrapper {
     this.destroy();
     invalidateSessionListCache();
     return true;
-  }
-
-  /**
-   * Put a main-session note into this session (contract §4). The model reads it
-   * as `[主会话提醒] …` in a `main-session-note` custom message, which is also
-   * the entry the chat renders. A streaming run takes it as a steer; a session
-   * busy otherwise (compaction, retry backoff, prompt admission) holds it for
-   * its next prompt; an idle one gets it in its context now, without a turn.
-   */
-  async injectMainSessionNote(
-    text: string,
-    task?: string,
-    options: { eventId?: string } = {},
-  ): Promise<MainSessionNoteResult> {
-    const delivery: MainSessionNoteDetails["delivery"] = this.inner.isStreaming
-      ? "steer"
-      : this.isRunning() ? "next-turn" : "append";
-    const details: MainSessionNoteDetails = {
-      v: 1,
-      id: `msn_${randomUUID()}`,
-      t: new Date().toISOString(),
-      text,
-      ...(task ? { task } : {}),
-      ...(options.eventId ? { eventId: options.eventId } : {}),
-      delivery,
-    };
-    await this.inner.sendCustomMessage<MainSessionNoteDetails>({
-      customType: MAIN_SESSION_NOTE_TYPE,
-      content: [{ type: "text", text: `${MAIN_SESSION_NOTE_PREFIX}${text}` }],
-      display: true,
-      details,
-    }, delivery === "steer"
-      ? { deliverAs: "steer" }
-      : delivery === "next-turn" ? { deliverAs: "nextTurn" } : { triggerTurn: false });
-    return { delivered: true, id: details.id, delivery };
   }
 
   getPendingPromptPreview() {
@@ -1507,11 +1462,6 @@ export class AgentSessionWrapper {
         throw new Error("Session is being copied to a new session");
       }
 
-      // Whoever sent the latest message owns the turn: the main session's own steps run behind
-      // the write gate, and a message from the user lifts it.
-      if (this.mainSessionGate && (type === "prompt" || type === "steer" || type === "follow_up")) {
-        this.mainSessionGate.gated = command.mainSession === true;
-      }
       if (type === "prompt" || type === "steer" || type === "follow_up" || type === "queue_composer") {
         const imageError = validateAgentImages(command.images);
         if (imageError) throw new Error(imageError);
@@ -3184,123 +3134,6 @@ export function getRpcSession(sessionId: string): AgentSessionWrapper | undefine
   return getRegistry().get(sessionId);
 }
 
-export type MainSessionNoteResult =
-  | { delivered: true; id: string; delivery: MainSessionNoteDetails["delivery"] }
-  | { delivered: false; reason: "empty" | "not-open" };
-
-/**
- * Insert a main-session note into a session open in this server, running or
- * idle (contract §4). A session that is not open is left alone: the service
- * shows the note in the main session instead.
- */
-export async function injectMainSessionNote(
-  sessionId: string,
-  text: string,
-  task?: string,
-  options: { eventId?: string } = {},
-): Promise<MainSessionNoteResult> {
-  const note = text.trim();
-  if (!note) return { delivered: false, reason: "empty" };
-  const session = getRpcSession(sessionId);
-  if (!session?.isAlive()) return { delivered: false, reason: "not-open" };
-  return session.injectMainSessionNote(note, task, options);
-}
-
-/** What the session reads when the main session hands it a step, and when it passes on the user's answer. */
-export const MAIN_SESSION_CONTINUE_PREFIX = "[主会话续做] ";
-export const MAIN_SESSION_ANSWER_PREFIX = "[主会话] ";
-
-/**
- * Run a step in a task's work session for the main session (its `continue` action): the
- * task's session, reopened if it is not live, or a new one in the task's folder. A step the
- * main session chose itself runs behind the write gate; the user's own answer does not.
- * Returns the session that took it.
- */
-export async function continueFromMainSession(event: MainSessionContinueEvent): Promise<string> {
-  const mainDriven = event.origin !== "user";
-  const message = `${mainDriven ? MAIN_SESSION_CONTINUE_PREFIX : MAIN_SESSION_ANSWER_PREFIX}${event.text}`;
-  let session: AgentSessionWrapper;
-  let sessionId: string;
-  const sessionFile = event.sessionId ? getRpcSession(event.sessionId)?.sessionFile || await resolveSessionPath(event.sessionId) : null;
-  if (event.sessionId && sessionFile) {
-    ({ session } = await startRpcSession(event.sessionId, sessionFile, undefined));
-    sessionId = event.sessionId;
-  } else {
-    if (!event.cwd || !existsSync(event.cwd)) throw new Error("the task has no session and no folder to start one in");
-    const started = await startRpcSession(`main-session-${randomUUID()}`, "", event.cwd);
-    session = started.session;
-    sessionId = started.realSessionId;
-    invalidateSessionListCache();
-  }
-  if (session.isChatWorkspace() || session.isChatOnly()) throw new Error("a chat cannot take a main-session step");
-  // Returns once the run is admitted; the run itself goes on in the background.
-  void session.send({
-    type: "prompt",
-    message,
-    ...(session.isRunning() ? { streamingBehavior: "followUp" } : {}),
-    ...(mainDriven ? { mainSession: true } : {}),
-  }).catch((error) => {
-    console.error("[pi-web] main-session step failed:", error instanceof Error ? error.message : error);
-  });
-  return sessionId;
-}
-
-async function reportContinueDelivery(eventId: string, body: { sessionId?: string; error?: string }): Promise<void> {
-  await fetch(`${mainSessionUrl()}/continues/${encodeURIComponent(eventId)}/delivered`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }).catch(() => undefined);
-}
-
-declare global {
-  var __piWebMainSessionStream: MainSessionStream | undefined;
-}
-
-/**
- * Once per server process (globalThis survives hot reload): listen to the
- * main-session service for `insert` events, and replay queued close-outs each
- * time it comes up. Off with PI_WEB_DISABLE_MAIN_SESSION and under `node --test`.
- */
-export function ensureMainSessionInsertClient(): void {
-  if (globalThis.__piWebMainSessionStream || isMainSessionDisabled()) return;
-  globalThis.__piWebMainSessionStream = startMainSessionStream({
-    url: mainSessionUrl(),
-    onConnect: () => {
-      // Off in Settings › Main session: queued close-outs wait until it is turned on.
-      if (!readMainSessionSettings(getPiWebSettingsPath()).enabled) return;
-      void replayCloseoutOutbox().catch((error) => {
-        console.error("[pi-web] close-out outbox replay failed:", error instanceof Error ? error.message : error);
-      });
-    },
-    onInsert: async (event) => {
-      if (!readMainSessionSettings(getPiWebSettingsPath()).enabled) return;
-      const result = await injectMainSessionNote(event.sessionId, event.text, event.task, { eventId: event.eventId });
-      if (!result.delivered && isVerboseLogging()) {
-        console.log(`[pi-web] main-session note for ${event.sessionId} not delivered: ${result.reason}`);
-      }
-    },
-    onContinue: async (event) => {
-      // The service refuses these too; checked again here, where the session would run.
-      const settings = readMainSessionSettings(getPiWebSettingsPath());
-      const refusal = !settings.enabled ? "the main session is turned off in Settings"
-        : event.origin !== "user" && !settings.autoContinue ? "automatic continue is turned off in Settings"
-          : undefined;
-      if (refusal) {
-        await reportContinueDelivery(event.eventId, { error: refusal });
-        return;
-      }
-      try {
-        const sessionId = await continueFromMainSession(event);
-        await reportContinueDelivery(event.eventId, { sessionId });
-      } catch (error) {
-        await reportContinueDelivery(event.eventId, { error: error instanceof Error ? error.message : String(error) });
-      }
-    },
-    log: (message) => console.warn(`[pi-web] ${message}`),
-  });
-}
-
 /**
  * The sidebar's rename (#1388). A session a wrapper holds is renamed through
  * `AgentSession.setSessionName()`, as pi's `/name`, so the `session_info` entry hangs off the live
@@ -3814,7 +3647,6 @@ export async function startRpcSession(
   options: RpcSessionStartOptions = {},
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
-  ensureMainSessionInsertClient();
   const requestedToolNames = options.toolNames === undefined
     ? undefined
     : validateSessionToolSelection(options.toolNames);
@@ -3947,8 +3779,6 @@ export async function startRpcSession(
     // extension: it may read the session's context files, which exist only
     // after the session is created, so the getter is filled in below.
     const exactSystemPromptRef: { current?: () => string } = {};
-    // Flipped by the wrapper as messages arrive (see send()); read by the gate on every tool call.
-    const mainSessionGate = { gated: false };
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
@@ -4042,7 +3872,6 @@ export async function startRpcSession(
               llamaCppExtension,
               ...(builtins?.extensions ?? []),
               createReadOnlyMcpPolicyExtension(),
-              createMainSessionGateExtension({ isGated: () => mainSessionGate.gated, cwd: sessionCwd }) as unknown as InlineExtension,
               createArtifactGuideExtension(),
               createScheduledTasksExtension(),
               createProjectCommandBashExtension({
@@ -4200,7 +4029,6 @@ export async function startRpcSession(
     exactSystemPromptRef.current = exactSystemPrompt;
     const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost;
     const wrapper = new AgentSessionWrapper(inner, {
-      mainSessionGate,
       exactSystemPrompt,
       chatOnly,
       chatWorkspace,

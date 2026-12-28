@@ -27,7 +27,6 @@
 
 ```bash
 npm run dev   # port 30141
-npm run dev:all   # dev + the main-session service on 30180 (npm run main-session alone)
 ```
 
 Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
@@ -148,8 +147,6 @@ app/api/
   artifacts/route.ts              GET ?q= artifacts across all sessions (Artifacts page)
   artifacts/item/route.ts         GET ?session=&identifier= one artifact with every version
   artifacts/file/route.ts         GET ?path= one written/edited file's calls | ?session=&toolCallId= a write's content
-  main-session/[...path]/route.ts GET/POST proxy to the main-session service (127.0.0.1:30180), SSE included
-  main-session-settings/route.ts  GET/PUT Settings › Main session (feature, automatic continue, takeover delay); works while the service is down
 
 lib/
   agent-client.ts      typed fetch helper for /api/agent commands
@@ -157,12 +154,6 @@ lib/
   artifact-store.ts    client store shared by ChatWindow, message cards and the artifact panel
   artifact-index.ts    server index of artifacts in every session file (Artifacts page)
   artifact-settings.ts / artifact-guide-extension.ts  prompt switch file + `<artifacts>` prompt section
-  main-session-client.ts  main-session service types + HTTP client; `?mainSessionFixture=1` switches to the fixture backend
-  main-session-insert-client.ts  app-side listener on the service stream: `insert` notes and `continue` steps
-  main-session-settings.ts  Settings › Main session in Pi Web's settings file (off by default), read by the app and the service
-  main-session-gate.ts    default-deny write gate for turns the main session starts (its `continue` action)
-  main-session-arrival.ts temporary "why you are here" card when the main-session page opens a task's session
-  main-session-fixture.ts in-memory backend with the prototype's data (dev, unit tests, e2e/main-session.mjs)
   html-preview.ts      inline HTML/SVG/React preview detection, sandbox, srcdoc bootstrap, React document
   preview-runtime.ts   loads public/preview-runtime/ (bundled React, Sucrase, Tailwind) for React previews
   app-prefs.ts         APP_PREF_KEYS + typed localStorage accessors (SSR/private-mode safe)
@@ -200,7 +191,6 @@ components/
   HtmlPreviewBlock.tsx / HtmlPreviewErrorBar.tsx  inline previews and their error strip
   ArtifactCard.tsx / ArtifactPanel.tsx / ArtifactView.tsx / artifact-tabs.ts  artifact card in messages, right-panel tab, shared viewer
   artifacts/          Artifacts page (cross-session list, search, preview) and its sidebar row
-  main-session/       主会话 page (segments, list, undo, keyboard triage, conversation), pinned sidebar row + 需要你 section, close-out card / note entries
   ModelsConfig.tsx    modal for editing models.json (opened from sidebar bottom)
   EnabledModelsSection.tsx  model switches inside ModelsConfig, backed by enabledModels
   AgentsConfig.tsx    built-in subagent toggle + agent profile editor
@@ -225,25 +215,9 @@ hooks/
   useDragDrop.ts           shared drag/drop state
   useIsMobile.ts           responsive breakpoint
   useScheduledTasks.ts     shared store + SSE for scheduled tasks
-  useMainSession.ts        shared main-session store + SSE: lists, optimistic answer/archive/undo, visit "seen" marks, chat, task sessions
-  useSessionActivity.ts    live state of work sessions for the main-session cards (running step, waiting approval, last result)
-  useMainSessionNotifications.ts  one desktop notification per daily digest (click → ?view=main)
   useKeyboardShortcuts.ts  Esc stops the running agent unless a field or nearer handler took it; Ctrl+Alt+N
   useResizablePanel.ts     drag/keyboard panel size kept per key; persistClamp: false never saves a short window's clamp
   useTheme.ts              theme state
-
-main-session/            separate process (npm run main-session / dev:all; started by the packaged desktop server), 127.0.0.1:30180, state in ~/.pi/agent/main/
-  server.mjs / server.ts   entry, loopback bind, env options, fixture seeding
-  service.ts               timers (daily tick, checkers, schedules, 48 h archives), API operations, contextPack
-  http.ts                  routes of contract §3 (+ GET /chat), SSE /stream
-  store.ts / types.ts      tasks.json, events.jsonl, closeouts/, schedules, seen, settings (model choice); data model
-  intake.ts / aliases.ts   POST /closeouts: alias matching, task update, open-question asks, memory
-  actions.ts               the ten actions (continue hands a step to the task's work session) + answer / undo / archive rule
-  digest.ts / view.ts      ≤5-line digest rules; derived task.ask/last/answered for the UI
-  judge.ts / pi-runtime.ts judgment turns on the user's chosen model (POST /model, none by default) with the action tools; prompts/judge.md
-  dispatch.ts / readonly-guard.ts  read-only dispatched sessions and their bash whitelist
-  checkers/                branch, pr, date, manual (schedules)
-  chat.ts / replay.ts / memory.ts  /chat intents, /replay simulation, write-only memhana sink
 ```
 
 ---
@@ -265,7 +239,6 @@ Upstream-owned modules carried but not wired into the fork's components (only th
 - [settings-ui.md](docs/agents/settings-ui.md): Plugins and Skills routes, sidebar group switches, the shared `SettingsUi` blocks every settings panel and add pane uses. Files: `app/api/plugins/**`, `app/api/skills/**`, `lib/plugin-settings*.ts`, `components/PluginSettingsForm.tsx`, `components/SettingsUi.tsx`, `components/settings-ui-helpers.ts`, `components/SkillsConfig.tsx`, `components/PluginsConfig.tsx`; also before adding a settings section or add pane.
 - [subagents.md](docs/agents/subagents.md): the built-in subagent setting, profiles and their files, run status, completion notifications. Files: `lib/subagent*.ts`, `app/api/subagents/**`, `components/AgentsConfig.tsx`.
 - [scheduled-tasks.md](docs/agents/scheduled-tasks.md): scheduled tasks (the Scheduled page): server-side scheduler and its lease, catch-up and overlap rules, read-only default, the run index that hides runs from the project tree, why shared state is on `globalThis`. Files: `lib/scheduled-tasks/**`, `app/api/scheduled-tasks/**`, `instrumentation-node.ts`, `hooks/useScheduledTasks.ts`, `components/scheduled/**`, the Scheduled row in `components/SessionSidebar.tsx`, the page overlay in `components/AppShell.tsx`.
-- [main-session.md](docs/agents/main-session.md): the main-session service (part A of the v1 contract): process and proxy, state files, close-out intake and alias matching, the action set and the 48-hour archive rule, `continue` (work goes on in the task's session) and its default-deny write gate, the task cards and the arrival card, digest priorities and the 5-line cap, checkers, judgment turns and the model choice (picked in the UI, saved in the state dir, no default: no model turns until chosen), the read-only dispatch whitelist, /replay, deviations from the contract. Files: `main-session/**`, `app/api/main-session/**`, `lib/main-session-gate.ts`, `lib/main-session-insert-client.ts`, `lib/main-session-arrival.ts`, `hooks/useSessionActivity.ts`, `components/main-session/**`, `scripts/dev-with-main-session.mjs`, `desktop/main-session-launcher.cjs`, `scripts/stage-main-session.mjs`, `scripts/verify-packaged-main-session.mjs`.
 - [artifacts.md](docs/agents/artifacts.md): inline HTML/SVG/React previews and `:::artifact` blocks, output vs process files on the Artifacts page: what renders where, the sandbox rules and the desktop `about:srcdoc` allowance, the auto-run rule for scripted pages, the bundled React runtime (inlined, because sandboxed frames cannot reach localhost; `npm run preview-runtime` regenerates it), the fix flow and the prompt switch, the cross-session Artifacts page. Files: `lib/artifacts.ts`, `lib/artifact-store.ts`, `lib/artifact-index.ts`, `lib/file-output-role.ts`, `lib/artifact-file-roles.ts`, `lib/artifact-favorites.ts`, `components/artifacts/**`, `lib/html-preview.ts`, `lib/artifact-settings.ts`, `lib/artifact-guide-extension.ts`, `hooks/useArtifactPublisher.ts`, `hooks/useHtmlPreviewFrame.ts`, `lib/preview-runtime.ts`, `scripts/build-preview-runtime.mjs`, `public/preview-runtime/`, `components/Artifact*.tsx`, `components/HtmlPreview*.tsx`, `components/artifact-tabs.ts`, `app/api/artifacts/**`, `is_inline_frame_document` in `src-tauri/src/lib.rs`.
 - [remote-relay.md](docs/remote-relay.md): the end-to-end encrypted relay (Noise IK over a dumb relay, phone shell + tunnel service worker, pairing, request mark). Files: `lib/relay/**`, `relay/` (server, Docker), `relay-shell/` (`npm run relay:shell`), `app/api/relay/**`, `components/RelaySection.tsx`, `e2e/relay.mjs`; deploying: [remote-relay-deploy.md](docs/remote-relay-deploy.md). A request carrying the relay mark comes from a paired phone: it is never local (`isLocalRequest`), and local-only routes must ask `isLocalRequest()`, never a loopback Host.
 - [client-platform.md](docs/agents/client-platform.md): mobile software keyboard and viewport height, completion sound. Files: `hooks/useViewportHeight.ts`, `hooks/useAudio.ts`, the keyboard-open CSS.
@@ -308,7 +281,6 @@ Each one undid a real regression; the linked note has the reasoning.
 - The staged payload must carry no `.pi/`, no `Bearer ak_`, no armoured private key and no `src-tauri/target` leftover: `outputFileTracingExcludes` is inert on Windows, so the load-bearing defence is the pre-trace cleanup plus the throwing scan in `scripts/prepare-desktop.mjs` (`scripts/packaged-payload.mjs`). ([fork-desktop](docs/agents/fork-desktop.md))
 - Layout: the center column contains topbar and chat; the right-panel block is a full-height sibling inside the outer row; no `paddingLeft: sidebarResizer.width` on the topbar. Pinned by `components/AppShell.right-panel-row.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
 - `SettingsPanel` keeps the `onBusyChange` guard so a desktop update cannot be dismissed mid-install. ([fork-ui](docs/agents/fork-ui.md))
-- The main session's own steps (`continue`, `origin: "main"`) run behind the write gate: default deny, lifted only by a message from the user, never on `agent_end`. Do not widen the allowed list to anything that leaves the machine. ([main-session](docs/agents/main-session.md))
 - Chats own a server-created folder under the chat root (a new chat is requested with the root, never a path built in the browser); `workspaceKind` / `chatFolder` come from the server, and chats stay out of project trust / worktrees / project files / terminals / the right panel. Server policy keeps a chat off the shell, with file tools confined to its folder, `read` also opening skills and files the user named in their own message (read-only), MCP tools limited to those their server marks read-only, no extension tool the user has not allowed, and context-file-free, even for persisted sessions. Only the per-chat unlock (`pi-web:chat-unlock`, never on a network-exposed server) lifts that. Legacy chats (the old shared `chat-workspace` cwd) keep their old policy. ([fork-chat-workspace](docs/agents/fork-chat-workspace.md))
 
 ---

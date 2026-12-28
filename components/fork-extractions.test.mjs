@@ -295,38 +295,6 @@ const FORK_FEATURES = [
     ],
   },
   {
-    name: "packaged desktop server starts the main session",
-    file: "desktop/server-launcher.cjs",
-    // Fork-only (abcwyc has no main session): the launcher starts
-    // desktop/main-session-launcher.cjs after the Next server. An upstream merge of
-    // this file drops the call and the 主会话 row goes offline in every desktop build.
-    markers: ["main-session-launcher.cjs", "startMainSession({ serverDir: __dirname })"],
-  },
-  {
-    name: "desktop staging ships the main session",
-    file: "scripts/prepare-desktop.mjs",
-    markers: ["stageMainSession({ rootDir, serverResourcesDir })", '"main-session-launcher.cjs"'],
-  },
-  {
-    name: "desktop shell passes the log dir to the main session",
-    file: "src-tauri/src/lib.rs",
-    markers: ['LOG_DIR_ENV: &str = "PI_DESKTOP_LOG_DIR"', ".env(LOG_DIR_ENV, &log_dir)"],
-  },
-  {
-    name: "desktop:verify checks the packaged main session",
-    file: "package.json",
-    markers: ["node scripts/verify-packaged-main-session.mjs"],
-  },
-  {
-    name: "Settings › Main session tab",
-    file: "components/SettingsPanel.tsx",
-    // Fork-only: the feature switch (off by default), automatic continue, the takeover delay and the
-    // second place to choose the main session's model (the 主会话 page is the first). It moved out of
-    // General into a tab of its own, and General shows the chats section once, in the right column.
-    markers: ['{ id: "mainSession", labelKey: "settings.mainSession"', 'sectionHost("mainSession", <MainSessionSettings />)'],
-    forbiddenMarkers: ["<MainSessionSettingsSection />"],
-  },
-  {
     name: "app info and desktop preferences live in General settings",
     file: "components/SettingsPanel.tsx",
     markers: ["AppUpdatesSection", "DesktopAppSection", "settings-general-intro"],

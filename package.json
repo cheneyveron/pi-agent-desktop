@@ -37,8 +37,6 @@
   ],
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 30141",
-    "dev:all": "node scripts/dev-with-main-session.mjs",
-    "main-session": "node main-session/server.mjs",
     "web": "node scripts/web-dev.mjs",
     "dev:lan": "node scripts/lan-server.mjs dev",
     "build": "next build --webpack",
@@ -52,20 +50,20 @@
     "drift": "node scripts/measure-fork-drift.mjs",
     "preview-runtime": "node scripts/build-preview-runtime.mjs",
     "desktop:check-payload": "node scripts/check-packaged-payload.mjs",
-    "desktop:verify": "node scripts/verify-packaged-codemode.mjs && node scripts/verify-packaged-terminal.mjs && node scripts/verify-packaged-main-session.mjs",
+    "desktop:verify": "node scripts/verify-packaged-codemode.mjs && node scripts/verify-packaged-terminal.mjs",
     "desktop:release": "node scripts/publish-desktop.mjs",
     "test:release-tools": "node --test scripts/*.test.mjs",
     "check:deps": "node scripts/check-installed-deps.mjs",
     "sync": "node scripts/sync-main.mjs",
     "relay:shell": "node scripts/build-relay-shell.mjs",
     "pretest": "npm run check:deps",
-    "test": "node --experimental-strip-types --test --test-concurrency=4 \"app/**/*.test.mjs\" \"lib/**/*.test.mjs\" \"scripts/**/*.test.mjs\" \"components/**/*.test.mjs\" \"hooks/**/*.test.mjs\" \"relay/**/*.test.mjs\" \"relay-shell/**/*.test.mjs\" \"public/**/*.test.mjs\" \"main-session/**/*.test.mjs\"",
+    "test": "node --experimental-strip-types --test --test-concurrency=4 \"app/**/*.test.mjs\" \"lib/**/*.test.mjs\" \"scripts/**/*.test.mjs\" \"components/**/*.test.mjs\" \"hooks/**/*.test.mjs\" \"relay/**/*.test.mjs\" \"relay-shell/**/*.test.mjs\" \"public/**/*.test.mjs\"",
     "lint": "eslint . && npm run check:branding",
     "check:branding": "node --test lib/branding.test.mjs",
     "release": "npm version patch --no-git-tag-version && npm run build && npm publish --access public",
     "postinstall": "node bin/prepare-terminal.js",
     "test:terminal": "node e2e/terminal.mjs",
-    "test:e2e": "node e2e/conversation-navigator.mjs && node e2e/chat-prompt-anchor.mjs && node e2e/chat-scroll-tail.mjs && node e2e/composer-outbox.mjs && node e2e/option-controls.mjs && node e2e/appearance.mjs && node e2e/settings-controls.mjs && node e2e/plugin-discovery.mjs && node e2e/fonts.mjs && node e2e/terminal-theme.mjs && node e2e/terminal-settings.mjs && node e2e/session-delete.mjs && node e2e/sidebar-menu-placement.mjs && node e2e/streaming-markdown.mjs && node e2e/stream-preview.mjs && node e2e/title-feedback.mjs && node e2e/main-session.mjs && node e2e/run.mjs"
+    "test:e2e": "node e2e/conversation-navigator.mjs && node e2e/chat-prompt-anchor.mjs && node e2e/chat-scroll-tail.mjs && node e2e/composer-outbox.mjs && node e2e/option-controls.mjs && node e2e/appearance.mjs && node e2e/settings-controls.mjs && node e2e/plugin-discovery.mjs && node e2e/fonts.mjs && node e2e/terminal-theme.mjs && node e2e/terminal-settings.mjs && node e2e/session-delete.mjs && node e2e/sidebar-menu-placement.mjs && node e2e/streaming-markdown.mjs && node e2e/stream-preview.mjs && node e2e/title-feedback.mjs && node e2e/run.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.7.0",
