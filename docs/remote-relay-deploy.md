@@ -55,7 +55,9 @@ The entry origin must serve **nothing else**: any other page on the same origin 
 example a project site under `user.github.io/…`) could use the phone's stored device key.
 Use a dedicated host name at the origin root.
 
-Rebuild and re-upload the shell after updating Pi.
+Rebuild and re-upload the shell after updating Pi. The page names `shell.js` by its content
+hash, so a CDN's cache lifetime for scripts (Cloudflare: four hours in the browser) does not
+hold phones on the old one.
 
 ## 3. Connect Pi
 
@@ -71,10 +73,26 @@ The computer must be awake and Pi running (launch at login and "keep in tray" he
 
 ## 4. Pair the phone
 
-1. Settings › Remote relay › **Show QR code** (valid 5 minutes, one phone).
-2. Scan it with the phone's camera; Safari opens the pairing page. Name the phone, tap **Pair**.
-3. On the computer, **Allow** the request (check the name is your phone).
-4. On iPhone: Share → **Add to Home Screen**, and open Pi from the home screen from now on.
+An iPhone Home Screen app keeps its own storage, apart from Safari's: a pairing made in
+Safari is not there, and the app opens on "This phone is not paired yet". So on iPhone, add
+the app first and pair inside it.
+
+**iPhone (Home Screen app):**
+
+1. Open `https://pi.example.com` in Safari, Share → **Add to Home Screen**, and open Pi
+   from the home screen: it shows "not paired yet" and a **Pairing link** field.
+2. On the computer: Settings › Remote relay › **Show QR code** (valid 5 minutes, one
+   phone), then **Copy link** under the code.
+3. Paste the link into the field (Universal Clipboard carries it from a Mac), tap
+   **Continue**, name the phone, tap **Pair**. Without a shared clipboard: scan the code
+   with the camera, and on the page Safari opens tap **Copy pairing link** instead of
+   **Pair** (the link pairs one phone, so pairing Safari would use it up).
+4. On the computer, **Allow** the request (check the name and the six-digit code).
+
+**Android, or a browser tab:** scan the QR code, name the phone, tap **Pair**, and **Allow**
+on the computer. Installing the app afterwards keeps the pairing where the browser shares
+its storage with the installed app (Chrome does).
+
 5. For notifications: in Pi on the phone, Settings › General › **Notify this device**, then **Test**.
 
 Remove a lost phone in Settings › Remote relay › Paired phones: it is disconnected at once

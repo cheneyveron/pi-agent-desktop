@@ -105,6 +105,12 @@ trip; it probes that first (`canKeepCryptoKeys`), because Playwright's WebKit st
 CryptoKey as null and a phone would forget its pairing on reload. Where the probe fails,
 the key is kept as raw bytes. Requires X25519 in WebCrypto: iOS 17 / Chrome 133.
 
+The key lives in the storage of whatever opened the shell. An iPhone Home Screen app has
+storage of its own, apart from Safari's (seen on a real iPhone, 2026-12-28: paired in
+Safari, the installed app opened unpaired), and no QR scan can open that app. So the
+unpaired screen takes a pasted pairing link, and the pairing page in a browser tab offers
+to copy its link rather than use the one-phone ticket there.
+
 ## Desktop side
 
 - Tunneled requests reach Next from 127.0.0.1, so the connector marks them: it strips any
