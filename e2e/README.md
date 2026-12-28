@@ -71,9 +71,9 @@ Coverage:
   after a reload the page and the session file holding both exchanges once.
   This is the check to keep green when the session runtime or the event stream
   changes.
-- Component fixtures bundled with esbuild: conversation find
-  (`conversation-find.mjs`), long paste (`long-paste.mjs`) and user image display
-  (`user-image-display.mjs`).
+- Component fixtures bundled with esbuild: long paste (`long-paste.mjs`) and user
+  image display (`user-image-display.mjs`). Upstream's conversation find check is
+  not here: the fork has its own find bar.
 
 Real providers and network model traffic are outside this suite; the faux
 provider answers every call with a fixed reply.

@@ -1393,7 +1393,11 @@ fn instance_lock_path() -> Option<PathBuf> {
                 .filter(|value| !value.is_empty())
                 .map(|value| PathBuf::from(value).join(".config"))
         });
-    base.map(|value| value.join(legacy_identifier::IDENTIFIER).join("pi-agent.lock"))
+    base.map(|value| {
+        value
+            .join(legacy_identifier::IDENTIFIER)
+            .join("pi-agent.lock")
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -1647,7 +1651,10 @@ pub fn run() {
                 ),
             );
             for note in &legacy_migration_notes {
-                desktop_log(app.handle(), &format!("legacy identifier migration: {note}"));
+                desktop_log(
+                    app.handle(),
+                    &format!("legacy identifier migration: {note}"),
+                );
             }
             // The updater public key is embedded at compile time by the release
             // workflow. Local development builds intentionally omit it, which

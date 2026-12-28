@@ -54,12 +54,19 @@ fn legacy_paths() -> Vec<(PathBuf, PathBuf)> {
         dirs.push((library.join("Preferences"), ".plist"));
     }
     #[cfg(windows)]
-    dirs.extend(["APPDATA", "LOCALAPPDATA"].into_iter().filter_map(env_dir).map(|dir| (dir, "")));
+    dirs.extend(
+        ["APPDATA", "LOCALAPPDATA"]
+            .into_iter()
+            .filter_map(env_dir)
+            .map(|dir| (dir, "")),
+    );
     #[cfg(target_os = "linux")]
     {
         let home = env_dir("HOME");
-        let config = env_dir("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
-        let data = env_dir("XDG_DATA_HOME").or_else(|| home.map(|h| h.join(".local").join("share")));
+        let config =
+            env_dir("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
+        let data =
+            env_dir("XDG_DATA_HOME").or_else(|| home.map(|h| h.join(".local").join("share")));
         dirs.extend([config, data].into_iter().flatten().map(|dir| (dir, "")));
     }
     dirs.into_iter()
@@ -73,7 +80,9 @@ fn legacy_paths() -> Vec<(PathBuf, PathBuf)> {
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
-    env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Copies `old` to `new` when `new` is absent and `old` present; returns
@@ -88,7 +97,11 @@ fn migrate_path(old: &Path, new: &Path) -> io::Result<bool> {
     temp_name.push(".migrating");
     let temp = new.with_file_name(temp_name);
     remove_path(&temp)?; // leftover from an interrupted copy
-    let copied = if old.is_dir() { copy_dir(old, &temp) } else { fs::copy(old, &temp).map(drop) };
+    let copied = if old.is_dir() {
+        copy_dir(old, &temp)
+    } else {
+        fs::copy(old, &temp).map(drop)
+    };
     if let Err(error) = copied.and_then(|()| fs::rename(&temp, new)) {
         let _ = remove_path(&temp);
         return Err(error);
@@ -133,7 +146,8 @@ mod tests {
     use super::*;
 
     fn temp_root(name: &str) -> PathBuf {
-        let root = env::temp_dir().join(format!("pi-agent-legacy-id-{name}-{}", std::process::id()));
+        let root =
+            env::temp_dir().join(format!("pi-agent-legacy-id-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -165,7 +179,10 @@ mod tests {
 
         assert!(migrate_path(&old, &new).unwrap());
         assert_eq!(read(&new.join("backends.json")), "b");
-        assert_eq!(read(&new.join("WebsiteData/LocalStorage/origin.sqlite3")), "ls");
+        assert_eq!(
+            read(&new.join("WebsiteData/LocalStorage/origin.sqlite3")),
+            "ls"
+        );
         assert!(!new.join("EBWebView/Default/Cache").exists());
         assert!(new.join("EBWebView/Default").is_dir());
         assert_eq!(read(&old.join("backends.json")), "b");

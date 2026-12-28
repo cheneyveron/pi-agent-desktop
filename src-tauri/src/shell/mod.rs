@@ -93,7 +93,8 @@ pub fn show_main_window(app: &AppHandle) {
         // The paint mask is lifted only for the main window's own page; the remote
         // window loads a server page that never reports back, so it shows plainly.
         #[cfg(target_os = "macos")]
-        if window.label() == WINDOW_LABEL && window_appkit::show_hidden_window_masked(app, &window) {
+        if window.label() == WINDOW_LABEL && window_appkit::show_hidden_window_masked(app, &window)
+        {
             return;
         }
         let _ = window.show();
