@@ -3,7 +3,8 @@
 // Output is a static site to serve at an origin root (any static host; the
 // relay can also serve it with RELAY_SHELL_DIR, trusting the relay with code).
 import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,7 +29,13 @@ await build({
   logLevel: "warning",
 });
 
-cpSync(join(root, "relay-shell", "index.html"), join(shell, "index.html"));
+// A CDN in front of the entry host may give scripts a browser cache lifetime of hours
+// (Cloudflare does); the page itself is not cached, so it names the script by content.
+const shellHash = createHash("sha256").update(readFileSync(join(shell, "shell.js"))).digest("hex").slice(0, 12);
+writeFileSync(
+  join(shell, "index.html"),
+  readFileSync(join(root, "relay-shell", "index.html"), "utf8").replace('src="/__shell/shell.js"', `src="/__shell/shell.js?v=${shellHash}"`),
+);
 cpSync(join(root, "relay-shell", "sw.js"), join(out, "tunnel-sw.js"));
 cpSync(join(root, "public", "icons", "icon-192.png"), join(shell, "icon-192.png"));
 cpSync(join(root, "public", "icons", "icon-512.png"), join(shell, "icon-512.png"));

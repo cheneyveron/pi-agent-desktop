@@ -11121,12 +11121,16 @@ textarea.plugin-settings-input {
   .settings-appearance .settings-theme-option { flex: 1 1 0; padding-inline: 5px; gap: 0; }
   .settings-appearance .settings-theme-option svg { display: none; }
 }
-/* The fork's six palettes share one row (a segmented control never wraps). On the
-   narrowest phones the card gives the row more width and the labels a smaller size,
-   so "System" stays inside its cell. */
+/* The fork's six palettes share one row (a segmented control never wraps), so on a
+   phone a cell can be narrower than its label. The label's size follows the cell's
+   width (4.4: the width of "System" in em in a wide system font, with a margin), and
+   the card gives the row more width on the narrowest screens. */
+@media (max-width: 640px) {
+  .settings-appearance .settings-theme-option { container-type: inline-size; }
+  .settings-appearance .settings-theme-option-label { font-size: clamp(8px, calc((100cqi + 10px) / 4.4), 12px); }
+}
 @media (max-width: 374px) {
   .settings-appearance .settings-appearance-controls { padding-inline: 8px; }
-  .settings-appearance .settings-theme-option-label { font-size: 10.5px; }
 }
 @media (pointer: coarse) {
   .settings-appearance .settings-theme-option { min-height: 44px; }

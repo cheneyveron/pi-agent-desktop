@@ -25,6 +25,8 @@
   input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; }
   button.primary { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 10px; padding: 12px; }
   button.primary:disabled { opacity: .5; }
+  button.secondary { font: inherit; color: var(--accent); background: none; border: 1px solid var(--border); border-radius: 10px; padding: 11px; }
+  button.secondary[hidden], p[hidden] { display: none; }
   label.replace { color: var(--bad); font-size: 14px; }
   label.replace[hidden] { display: none; }
   label.replace input { width: auto; padding: 0; margin-right: 6px; vertical-align: -2px; }
@@ -51,12 +53,18 @@
       <label id="pair-replace" class="replace" hidden><span><input id="pair-replace-check" type="checkbox"> This phone is already paired with a computer. Replace that pairing.</span></label>
       <button id="pair-button" class="primary" type="button">Pair</button>
       <p id="pair-status" role="status"></p>
+      <p id="pair-home-hint" hidden>Pairing here covers this browser only: on iPhone, the Home Screen app keeps its own pairing. To pair that app, do not pair here; copy the link and paste it in the app.</p>
+      <button id="pair-copy" class="secondary" type="button" hidden>Copy pairing link</button>
     </div>
   </section>
   <section id="screen-unpaired" class="screen" hidden>
     <div class="card">
       <h1>Pi</h1>
       <p>This phone is not paired yet. On your computer, open Settings › General › Remote relay, choose “Pair a phone”, and scan the QR code.</p>
+      <p>In the Home Screen app, paste the pairing link instead: “Copy link” under the QR code on the computer, or “Copy pairing link” on the page the QR code opens.</p>
+      <label>Pairing link<input id="paste-link" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…/__shell/#pair=…"></label>
+      <button id="paste-button" class="primary" type="button">Continue</button>
+      <p id="paste-status" role="status"></p>
     </div>
   </section>
   <section id="screen-message" class="screen" hidden>

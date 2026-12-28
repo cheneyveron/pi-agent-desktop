@@ -273,6 +273,23 @@ async function runPairing(ticketText: string): Promise<void> {
   nameInput.value = defaultDeviceName();
   const button = $<HTMLButtonElement>("pair-button");
   const status = $("pair-status");
+  status.textContent = "";
+  // An iPhone Home Screen app has storage of its own: a pairing made in Safari is not
+  // there. From a browser tab, offer the link so it can be pasted into that app
+  // (the ticket pairs one phone, so it must not be used here first).
+  const inTab = !isStandalone();
+  const copy = $<HTMLButtonElement>("pair-copy");
+  $("pair-home-hint").hidden = !inTab;
+  copy.hidden = !inTab;
+  copy.onclick = async () => {
+    const match = /pair=([A-Za-z0-9_-]+)/.exec(ticketText);
+    try {
+      await navigator.clipboard.writeText(`${location.origin}/__shell/#pair=${match?.[1] ?? ""}`);
+      copy.textContent = "Copied. Open Pi from the Home Screen and paste it.";
+    } catch {
+      copy.textContent = "Could not copy. Use “Copy link” on the computer instead.";
+    }
+  };
   button.onclick = async () => {
     if (existing && !$<HTMLInputElement>("pair-replace-check").checked) {
       status.textContent = "This phone is already paired. Tick the box to replace that pairing, or close this page.";
@@ -310,6 +327,23 @@ async function runPairing(ticketText: string): Promise<void> {
     }
   };
 }
+
+function isStandalone(): boolean {
+  return (navigator as { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone)").matches;
+}
+
+// The unpaired screen takes a pasted pairing link: the only way into a Home Screen
+// app, which no QR code scan can open.
+$("paste-button").addEventListener("click", () => {
+  const match = /pair=([A-Za-z0-9_-]+)/.exec($<HTMLInputElement>("paste-link").value);
+  if (!match || !parsePairingTicket(`#pair=${match[1]}`)) {
+    $("paste-status").textContent = "This is not a pairing link. Copy it again from the computer.";
+    return;
+  }
+  $<HTMLInputElement>("paste-link").value = "";
+  $("paste-status").textContent = "";
+  void runPairing(`#pair=${match[1]}`);
+});
 
 $("forget-button").addEventListener("click", async () => {
   if (!confirm("Unpair this phone? You will need to scan a new QR code on your computer.")) return;
