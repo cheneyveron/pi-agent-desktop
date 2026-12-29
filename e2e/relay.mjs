@@ -45,6 +45,16 @@ function serveStatic(dir) {
   });
 }
 
+/** End a Pi server and wait until it is gone, so nothing writes into a folder being removed. */
+function stopServer(child) {
+  return new Promise((resolve) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return resolve();
+    const force = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    child.once("exit", () => { clearTimeout(force); resolve(); });
+    child.kill();
+  });
+}
+
 const step = (name) => console.log(`  ✓ ${name}`);
 
 async function waitFor(check, what, timeoutMs = 60_000) {
@@ -220,10 +230,9 @@ try {
   console.error(consoleLines.slice(-25).join("\n"));
   console.error("Pi server log (tail):\n" + piLog.split("\n").slice(-15).join("\n"));
 } finally {
-  piServer?.kill();
+  await stopServer(piServer);
   shellServer?.close();
   await relay?.close();
-  // A server that was just killed may still be writing: retry instead of failing a passed run.
   for (const dir of [agentDir, relayData, shellDir]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.exitCode = failed ? 1 : 0;
 }

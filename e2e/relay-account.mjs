@@ -49,6 +49,16 @@ function serveStatic(dir) {
   });
 }
 
+/** End a Pi server and wait until it is gone, so nothing writes into a folder being removed. */
+function stopServer(child) {
+  return new Promise((resolve) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return resolve();
+    const force = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    child.once("exit", () => { clearTimeout(force); resolve(); });
+    child.kill();
+  });
+}
+
 const step = (name) => console.log(`  ✓ ${name}`);
 
 async function waitFor(check, what, timeoutMs = 60_000) {
@@ -333,10 +343,9 @@ try {
 } finally {
   // After a failure the browser is still open, and would keep this process alive.
   await openBrowser?.close().catch(() => {});
-  for (const child of servers) child.kill();
+  await Promise.all(servers.map(stopServer));
   shellServer?.close();
   await relay?.close();
-  // A server that was just killed may still be writing: retry instead of failing a passed run.
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.exitCode = failed ? 1 : 0;
 }
