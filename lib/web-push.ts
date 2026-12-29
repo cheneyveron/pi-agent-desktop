@@ -48,6 +48,8 @@ export type SessionPushEvent =
 
 export interface WebPushNotifier {
   getVapidPublicKey: () => string;
+  /** This computer's own key pair (the private half never leaves the server process). */
+  getVapidKeys: () => PushStateFile["vapidKeys"];
   addSubscription: (subscription: PushSubscriptionRecord) => void;
   removeSubscription: (endpoint: string) => boolean;
   hasSubscription: (endpoint: string) => boolean;
@@ -272,6 +274,10 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
       saveState();
       return state.vapidKeys.publicKey;
     },
+    getVapidKeys() {
+      saveState();
+      return { ...state.vapidKeys };
+    },
     addSubscription(subscription) {
       state.subscriptions = [
         ...state.subscriptions.filter((s) => s.endpoint !== subscription.endpoint),
@@ -316,6 +322,11 @@ function getNotifier(): Promise<WebPushNotifier> {
 
 export function getVapidPublicKey(): Promise<string> {
   return getNotifier().then((notifier) => notifier.getVapidPublicKey());
+}
+
+/** This computer's own Web Push key pair, to share with the computers of its device account. */
+export function getOwnVapidKeys(): Promise<{ publicKey: string; privateKey: string }> {
+  return getNotifier().then((notifier) => notifier.getVapidKeys());
 }
 
 export function addSubscription(subscription: PushSubscriptionRecord): Promise<void> {

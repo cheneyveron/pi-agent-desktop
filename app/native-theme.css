@@ -12342,6 +12342,22 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   padding: 10px 14px 0;
 }
 
+/* Joining or starting a device group: the name, the token, then the two actions. */
+.relay-join {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 10px;
+}
+
+.relay-join > .settings-option-hint {
+  padding: 10px 14px 0;
+}
+
+.relay-join-actions {
+  align-self: flex-end;
+  padding: 10px 14px 0;
+}
+
 /* Community package discovery inside Settings > Plugins. */
 .config-sidebar-item.plugin-marketplace-entry { gap: 9px; min-height: 42px; font-weight: 600; margin-bottom: 14px; position: relative; }
 .plugin-marketplace-entry::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 1px; background: var(--border); pointer-events: none; }

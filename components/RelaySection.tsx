@@ -5,7 +5,7 @@ import qrcode from "qrcode-generator";
 import { useI18n } from "@/hooks/useI18n";
 import { copyText } from "@/lib/clipboard";
 import { formatRelativeTime } from "@/lib/i18n/format";
-import type { PendingPairing, RelayStatus } from "@/lib/relay/connector";
+import type { AccountSnapshot, PendingPairing, RelayStatus } from "@/lib/relay/connector";
 import type { PairedDevice } from "@/lib/relay/store";
 import { ConfigButton, ConfigSwitch } from "./SettingsUi";
 
@@ -15,6 +15,9 @@ interface RelayResponse {
   status: RelayStatus;
   devices: PairedDevice[];
   pending: PendingPairing[];
+  /** The device account; absent from an older server. */
+  account?: AccountSnapshot;
+  computerName?: string;
 }
 
 function isRelayResponse(value: unknown): value is RelayResponse {
@@ -43,7 +46,8 @@ function QrCode({ text }: { text: string }) {
  * Settings › General › Remote relay: reach this computer from a phone through a
  * relay server, end to end encrypted (docs/remote-relay.md). Configure the
  * relay, pair phones with a QR code, approve or deny pairing requests, and
- * remove phones. Only this computer may change any of it.
+ * remove phones. Several computers can share a device account: a phone paired
+ * with one reaches all of them. Only this computer may change any of it.
  */
 export function RelaySection() {
   const { t, locale } = useI18n();
@@ -57,6 +61,9 @@ export function RelaySection() {
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
+  const [computerName, setComputerName] = useState("");
+  const [joinToken, setJoinToken] = useState("");
+  const [tokenCopied, setTokenCopied] = useState(false);
 
   const load = useCallback(async (initial = false) => {
     try {
@@ -71,6 +78,7 @@ export function RelaySection() {
         setUrl(next.config.url);
         setEntryUrl(next.config.entryUrl);
       }
+      if (initial && next.computerName) setComputerName(next.computerName);
     } catch {
       setLoadFailed(true);
     }
@@ -79,7 +87,8 @@ export function RelaySection() {
   useEffect(() => { void load(true); }, [load]);
 
   // Poll faster while something is changing: connecting, a QR on screen, a request waiting.
-  const live = Boolean(pairing) || (data?.pending.length ?? 0) > 0 || data?.status.state === "connecting";
+  const live = Boolean(pairing) || (data?.pending.length ?? 0) > 0 || data?.status.state === "connecting"
+    || data?.status.state === "waiting" || Boolean(data?.account?.waiting) || (data?.account?.requests.length ?? 0) > 0;
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void load();
@@ -147,7 +156,38 @@ export function RelaySection() {
     if (await request(`/api/relay/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" })) await load();
   };
 
+  const accountAction = async (body: Record<string, unknown>) => {
+    const result = await request("/api/relay/account", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: computerName, ...body }),
+    });
+    if (result) {
+      if (body.action === "join") setJoinToken("");
+      await load();
+    }
+  };
+
+  const answerJoin = async (id: string, action: "approve" | "deny") => {
+    if (await request(`/api/relay/account/requests/${encodeURIComponent(id)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    })) await load();
+  };
+
+  const removeComputer = async (computer: AccountSnapshot["desktops"][number]) => {
+    if (computer.self) {
+      if (!window.confirm(t("relay.accountLeaveConfirm"))) return;
+      await accountAction({ action: "leave" });
+      return;
+    }
+    if (!window.confirm(t("relay.accountRemoveConfirm", { name: computer.name }))) return;
+    if (await request(`/api/relay/account/desktops/${encodeURIComponent(computer.id)}`, { method: "DELETE" })) await load();
+  };
+
   const status = data?.status;
+  const account = data?.account;
   const config = data?.config ?? null;
   const enabled = Boolean(config?.enabled);
   const local = data?.local ?? false;
@@ -156,7 +196,8 @@ export function RelaySection() {
     : !enabled ? t("relay.statusOff")
       : status?.state === "online" ? t("relay.statusOnline", { count: status.phones })
         : status?.state === "connecting" ? t("relay.statusConnecting")
-          : t("relay.statusError", { error: status?.error ?? "" });
+          : status?.state === "waiting" ? t("relay.statusWaiting")
+            : t("relay.statusError", { error: status?.error ?? "" });
   const secondsLeft = pairing ? Math.max(0, Math.round((pairing.expiresAt - now) / 1000)) : 0;
 
   return (
@@ -194,13 +235,96 @@ export function RelaySection() {
             </label>
           </>
         )}
+        {local && account && !account.joined && !account.waiting && (!enabled || status?.state === "online" || status?.state === "error") && (
+          <div className="relay-join">
+            <span className="settings-option-hint">{enabled ? t("relay.accountJoinHint") : t("relay.accountJoinHintOff")}</span>
+            <label className="remote-access-step">
+              <span className="settings-option-hint">{t("relay.accountNameLabel")}</span>
+              <input className="mcp-add-input" value={computerName} maxLength={60} autoComplete="off" onChange={(e) => setComputerName(e.target.value)} />
+            </label>
+            <label className="remote-access-step">
+              <span className="settings-option-hint">{t("relay.accountTokenLabel")}</span>
+              <input className="mcp-add-input" value={joinToken} placeholder="pij1_…" spellCheck={false} autoCapitalize="off" autoComplete="off" onChange={(e) => setJoinToken(e.target.value)} />
+            </label>
+            <span className="relay-actions relay-join-actions">
+              {enabled && status?.state === "online" && account.supported && !account.exists && (
+                <ConfigButton variant="ghost" disabled={busy || !computerName.trim()} onClick={() => void accountAction({ action: "create" })}>
+                  {t("relay.accountCreate")}
+                </ConfigButton>
+              )}
+              <ConfigButton disabled={busy || !joinToken.trim() || !computerName.trim()} onClick={() => void accountAction({ action: "join", token: joinToken.trim() })}>
+                {t("relay.accountJoin")}
+              </ConfigButton>
+            </span>
+            {enabled && status?.state === "online" && !account.supported && (
+              <span className="settings-option-hint">{t("relay.accountUnsupported")}</span>
+            )}
+          </div>
+        )}
+        {local && account?.waiting && (
+          <div className="settings-option relay-pending" role="status">
+            <span className="settings-option-text">
+              <span className="settings-option-title">{t("relay.accountWaitingTitle")}</span>
+              <span className="settings-option-hint">{t("relay.accountWaitingHint", { name: account.waiting.name })}</span>
+            </span>
+            <ConfigButton className="settings-option-action" variant="ghost" disabled={busy} onClick={() => void accountAction({ action: "cancel-join" })}>
+              {t("relay.accountCancel")}
+            </ConfigButton>
+          </div>
+        )}
+        {account?.error && <span className="settings-option-hint relay-error" role="alert">{account.error}</span>}
         {error && <span className="settings-option-hint relay-error" role="alert">{error}</span>}
 
+        {account?.joined && (
+          <div className="relay-devices relay-computers">
+            <span className="settings-option-hint">{t("relay.accountTitle")}</span>
+            {account.desktops.map((computer) => (
+              <div key={computer.id} className="settings-option">
+                <span className="settings-option-text">
+                  <span className="settings-option-title">{computer.self ? t("relay.accountSelf", { name: computer.name }) : computer.name}</span>
+                  <span className="settings-option-hint" data-state={computer.online ? "online" : "off"}>
+                    {computer.online ? t("relay.accountOnline") : t("relay.accountOffline")}
+                  </span>
+                </span>
+                {local && (
+                  <ConfigButton className="settings-option-action" variant="ghost" disabled={busy} onClick={() => void removeComputer(computer)}>
+                    {computer.self ? t("relay.accountLeave") : t("relay.remove")}
+                  </ConfigButton>
+                )}
+              </div>
+            ))}
+            {local && account.joinToken && (
+              <div className="settings-option">
+                <span className="settings-option-text">
+                  <span className="settings-option-title">{t("relay.accountAddTitle")}</span>
+                  <span className="settings-option-hint">{t("relay.accountAddHint")}</span>
+                </span>
+                <ConfigButton className="settings-option-action" disabled={busy} onClick={() => {
+                  void copyText(account.joinToken!).then(() => { setTokenCopied(true); window.setTimeout(() => setTokenCopied(false), 1500); }).catch(() => {});
+                }}>
+                  {tokenCopied ? t("relay.copied") : t("relay.accountCopyToken")}
+                </ConfigButton>
+              </div>
+            )}
+          </div>
+        )}
+        {local && account?.requests.map((joiner) => (
+          <div key={joiner.id} className="settings-option relay-pending" role="alert">
+            <span className="settings-option-text">
+              <span className="settings-option-title">{t("relay.accountRequestTitle", { name: joiner.name })}</span>
+              <span className="settings-option-hint">{t("relay.accountRequestHint")}</span>
+            </span>
+            <span className="relay-actions">
+              <ConfigButton variant="ghost" disabled={busy} onClick={() => void answerJoin(joiner.id, "deny")}>{t("relay.deny")}</ConfigButton>
+              <ConfigButton disabled={busy} onClick={() => void answerJoin(joiner.id, "approve")}>{t("relay.allow")}</ConfigButton>
+            </span>
+          </div>
+        ))}
         {local && enabled && status?.state === "online" && (
           <div className="settings-option">
             <span className="settings-option-text">
               <span className="settings-option-title">{t("relay.pairTitle")}</span>
-              <span className="settings-option-hint">{t("relay.pairHint")}</span>
+              <span className="settings-option-hint">{account?.joined ? t("relay.pairHintShared") : t("relay.pairHint")}</span>
             </span>
             <ConfigButton className="settings-option-action" disabled={busy} onClick={() => void startPairing()}>
               {pairing ? t("relay.pairAgain") : t("relay.pairButton")}
@@ -232,7 +356,7 @@ export function RelaySection() {
         ))}
         {(data?.devices.length ?? 0) > 0 && (
           <div className="relay-devices">
-            <span className="settings-option-hint">{t("relay.devicesTitle")}</span>
+            <span className="settings-option-hint">{account?.joined ? t("relay.devicesTitleShared") : t("relay.devicesTitle")}</span>
             {data!.devices.map((device) => (
               <div key={device.id} className="settings-option">
                 <span className="settings-option-text">

@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { isLocalRequest } from "@/lib/remote-access";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
-import { getRelayConnector, relayFilesDir, restartRelayFromConfig } from "@/lib/relay/runtime";
+import { getRelayConnector, relayAccountSnapshot, relayFilesDir, restartRelayFromConfig, suggestedComputerName } from "@/lib/relay/runtime";
 import { normalizeEntryUrl, normalizeRelayUrl, readDevices, readRelayConfig, writeRelayConfig } from "@/lib/relay/store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function snapshot(local: boolean) {
+async function snapshot(local: boolean) {
   const dir = relayFilesDir();
   const config = readRelayConfig(dir);
   const connector = getRelayConnector();
@@ -17,13 +17,16 @@ function snapshot(local: boolean) {
     status: connector?.status() ?? { state: "off", agentId: "", phones: 0 },
     devices: readDevices(dir),
     pending: connector?.pendingPairings() ?? [],
+    // The device account: this computer's place on the shared list (the join token only for its own window).
+    account: await relayAccountSnapshot(local),
+    computerName: suggestedComputerName(),
   };
 }
 
 // GET /api/relay - Settings › Remote relay: configuration (never the admin token),
 // connection state, paired phones, and pairing requests waiting for approval.
 export async function GET(req: Request) {
-  return NextResponse.json(snapshot(isLocalRequest(req)), { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(await snapshot(isLocalRequest(req)), { headers: { "Cache-Control": "no-store" } });
 }
 
 // PUT /api/relay  body: { url, entryUrl, enabled, adminToken? }
@@ -45,7 +48,7 @@ export async function PUT(req: Request) {
       : previous?.url === url ? previous.adminToken : undefined;
     writeRelayConfig(relayFilesDir(), { enabled: body.enabled, url, entryUrl, ...(adminToken ? { adminToken } : {}) });
     await restartRelayFromConfig();
-    return NextResponse.json(snapshot(true));
+    return NextResponse.json(await snapshot(true));
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
   }

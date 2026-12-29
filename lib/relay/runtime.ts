@@ -1,6 +1,9 @@
 import { defaultAgentDir as getAgentDir } from "../agent-dir";
 import { RelayConnector } from "./connector";
-import { loadOrCreateIdentity, readDevices, readRelayConfig, relayDir } from "./store";
+import { hostname } from "node:os";
+import { parseDoc, readAccountState, readPendingJoin } from "./account";
+import type { AccountSnapshot } from "./connector";
+import { agentIdFor, cleanDeviceName, loadOrCreateIdentity, readDevices, readRelayConfig, relayDir } from "./store";
 
 /**
  * The one relay connector of this server process, on globalThis so a hot
@@ -55,4 +58,38 @@ export function restartRelayFromConfig(): Promise<RelayConnector | null> {
 /** Whether a relay device id is still paired (push subscriptions check it on each send). */
 export function isRelayDevicePaired(deviceId: string): boolean {
   return readDevices(relayFilesDir()).some((device) => device.id === deviceId);
+}
+
+/** A name for this computer on the account's list: its host name, without the local-network suffix. */
+export function suggestedComputerName(): string {
+  return cleanDeviceName(hostname().replace(/\.(local|lan|home|localdomain)$/i, "")).slice(0, 40) || "Computer";
+}
+
+/**
+ * The device account for Settings. With the relay off there is no connector, so
+ * the list this computer keeps on disk is shown as it was last seen.
+ */
+export async function relayAccountSnapshot(local: boolean): Promise<AccountSnapshot> {
+  const connector = getRelayConnector();
+  if (connector) return connector.accountSnapshot(local);
+  const dir = relayFilesDir();
+  const state = readAccountState(dir);
+  const waiting = readPendingJoin(dir);
+  if (!state) {
+    return {
+      supported: false, exists: false, joined: false, desktops: [], requests: [],
+      ...(waiting ? { waiting: { name: waiting.name, requestedAt: waiting.requestedAt } } : {}),
+    };
+  }
+  const self = agentIdFor((await loadOrCreateIdentity(dir)).signingPublicSpki);
+  return {
+    supported: false,
+    exists: true,
+    joined: true,
+    id: state.account,
+    desktops: parseDoc(state.envelope.doc).desktops.map((desktop) => ({
+      id: desktop.id, name: desktop.name, self: desktop.id === self, online: false, addedAt: desktop.addedAt,
+    })),
+    requests: [],
+  };
 }

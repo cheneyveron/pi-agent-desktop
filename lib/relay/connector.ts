@@ -718,6 +718,23 @@ export class RelayConnector {
     };
   }
 
+  /**
+   * The computers a paired phone may switch between: public keys and names only.
+   * A phone learns them from a computer it already trusts, never from the relay.
+   */
+  accountPeers(): { self: string; desktops: { id: string; name: string; noiseKey: string; online: boolean }[] } {
+    const doc = this.account ? parseDoc(this.account.envelope.doc) : null;
+    return {
+      self: this.agentId,
+      desktops: (doc?.desktops ?? []).map((desktop) => ({
+        id: desktop.id,
+        name: desktop.name,
+        noiseKey: desktop.noiseKey,
+        online: desktop.id === this.agentId || this.onlineDesktops.has(desktop.id),
+      })),
+    };
+  }
+
   /** Start an account on this relay with this computer and the phones it has paired. */
   async createDeviceAccount(name: string, vapid?: AccountSecrets["vapid"]): Promise<void> {
     if (this.account) throw new AccountError("This computer is already on an account.");
