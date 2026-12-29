@@ -18,6 +18,7 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, devices, webkit } from "playwright";
 import { createRelay } from "../relay/server.mjs";
+import { openSettingsSection } from "./settings-navigation.mjs";
 
 // WebKit reports a ResizeObserver that could not deliver in one frame as a page error. It is a
 // notice about layout timing, not an exception; the app's own error reporting drops it too
@@ -384,6 +385,23 @@ try {
       await waitFor(async () => (await miniProject.locator(".sidebar-peer-session").count()) === 0, "the project to fold", 10_000);
       assert.equal((await miniProject.locator(".sidebar-project-tree-count").innerText()).trim(), "(1)");
       await miniProject.locator(".sidebar-project-tree-row-main").click();
+
+      // Settings › General › Remote relay: the Models row reads as a row. Its explanation keeps
+      // the width of the row and the choice sits under it (beside it, the full-width select
+      // left the text a column one character wide).
+      const dialog = await openSettingsSection(view, "General");
+      const modelsRow = dialog.locator(".relay-models");
+      await modelsRow.scrollIntoViewIfNeeded();
+      const rowBox = await modelsRow.boundingBox();
+      const textBox = await modelsRow.locator(".settings-option-text").boundingBox();
+      const titleBox = await modelsRow.locator(".settings-option-title").boundingBox();
+      const selectBox = await modelsRow.locator(".relay-models-select").boundingBox();
+      assert.ok(textBox.width > rowBox.width * 0.8, `the explanation is ${textBox.width}px wide in a row of ${rowBox.width}px`);
+      assert.ok(titleBox.height < 30, `the title "Models" wraps: ${titleBox.height}px high`);
+      assert.ok(selectBox.y >= textBox.y + textBox.height, "the choice sits under its explanation");
+      await view.screenshot({ path: join(out, `${engine}-settings-models.png`) });
+      await view.keyboard.press("Escape");
+
       assert.deepEqual(viewErrors, [], `page errors in the first computer's window: ${viewErrors.join("; ")}`);
       await desktop.close();
 
