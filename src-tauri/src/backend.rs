@@ -370,7 +370,8 @@ fn show_local_at(app: &AppHandle, path: &str) {
         return;
     }
     let target = crate::shell::local_server_url().and_then(|base| base.join(path).ok());
-    if let (Some(url), Some(window)) = (target, app.get_webview_window(crate::shell::WINDOW_LABEL)) {
+    if let (Some(url), Some(window)) = (target, app.get_webview_window(crate::shell::WINDOW_LABEL))
+    {
         let _ = window.navigate(url);
     }
 }
@@ -736,7 +737,9 @@ mod tests {
     fn a_page_may_only_ask_for_a_computer_and_an_app_page() {
         let peer = "b".repeat(22);
         let ask = |query: &str| {
-            super::parse_open_request(&tauri::Url::parse(&format!("{}?{query}", super::OPEN_URL)).unwrap())
+            super::parse_open_request(
+                &tauri::Url::parse(&format!("{}?{query}", super::OPEN_URL)).unwrap(),
+            )
         };
         assert_eq!(
             ask(&format!("id={peer}&path=%2F%3Fsession%3Dabc-123")),
@@ -744,23 +747,37 @@ mod tests {
         );
         assert_eq!(
             ask("id=local&path=%2F%3Fcwd%3D%252FUsers%252Fme%252Fa%2520b"),
-            Some(("local".to_string(), "/?cwd=%2FUsers%2Fme%2Fa%20b".to_string()))
+            Some((
+                "local".to_string(),
+                "/?cwd=%2FUsers%2Fme%2Fa%20b".to_string()
+            ))
         );
         // No path means the computer's start page.
-        assert_eq!(ask(&format!("id={peer}")), Some((peer.clone(), "/".to_string())));
+        assert_eq!(
+            ask(&format!("id={peer}")),
+            Some((peer.clone(), "/".to_string()))
+        );
         // Not a computer, and never anything but the app's own page.
         assert_eq!(ask("id=short&path=%2F"), None);
         assert_eq!(ask("path=%2F"), None);
         assert_eq!(ask(&format!("id={peer}&path=%2Fapi%2Fsessions")), None);
-        assert_eq!(ask(&format!("id={peer}&path=https%3A%2F%2Fexample.com%2F")), None);
+        assert_eq!(
+            ask(&format!("id={peer}&path=https%3A%2F%2Fexample.com%2F")),
+            None
+        );
         assert_eq!(ask(&format!("id={peer}&path=%2F%3Fa%3D1%23x")), None);
         assert_eq!(ask(&format!("id={peer}&path=%2F%5C%5Cevil")), None);
         // Another address of the reserved host is not this request.
         assert_eq!(
-            super::parse_open_request(&tauri::Url::parse("https://pi-desktop.invalid/open-computer-x?id=local").unwrap()),
+            super::parse_open_request(
+                &tauri::Url::parse("https://pi-desktop.invalid/open-computer-x?id=local").unwrap()
+            ),
             None
         );
-        assert_eq!(super::parse_open_request(&tauri::Url::parse(super::MENU_URL).unwrap()), None);
+        assert_eq!(
+            super::parse_open_request(&tauri::Url::parse(super::MENU_URL).unwrap()),
+            None
+        );
 
         // Only a plain session id opens in place; anything else reloads the page.
         assert_eq!(super::session_of("/?session=abc-123_X"), Some("abc-123_X"));
