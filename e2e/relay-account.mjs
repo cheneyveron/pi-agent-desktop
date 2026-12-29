@@ -363,7 +363,8 @@ try {
       assert.ok((await ownProject.boundingBox()).y < (await miniProject.boundingBox()).y);
       await view.screenshot({ path: join(out, `${engine}-desktop-merged.png`) });
       await miniProject.getByText("Mini first task").click();
-      await miniProject.hover();
+      // The row's + shows on hover, like on this computer's own projects.
+      await miniProject.locator(".sidebar-project-tree-row").hover();
       await miniProject.locator(".sidebar-project-tree-action").click();
       await waitFor(async () => asked.length >= 2, "the window to be asked twice", 10_000);
       const requests = asked.map((url) => new URL(url)).map((url) => [url.pathname, url.searchParams.get("id"), url.searchParams.get("path")]);

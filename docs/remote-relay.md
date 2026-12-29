@@ -274,6 +274,93 @@ back → the second again, the remembered computer reopened at launch, and an id
 not on the list falling back to the local window. Opening the menu itself and reading
 its entries are checked by hand.
 
+### One sidebar
+
+The sidebar of a computer lists the projects and sessions of every computer of its
+group, so nobody has to switch first to see what is running where. Each project of
+another computer carries that computer's name; the projects of the computer the person
+sits at carry none. On a phone nobody sits at a computer, so every project is named.
+
+The page gets the other computers' lists itself, through a route of the computer it was
+served by: `ANY /api/relay/peers/<id>/x/api/...` (`app/api/relay/peers/[id]/x`) is the
+same API call answered by computer `<id>`, sent over the computer-to-computer session
+above. It forwards only `/api/...`, never `/api/relay/...` (no hop on to a third
+computer) and never `/api/models/shared` (below); it passes on a short allowlist of
+request headers, so this computer's cookies and tokens stay here. On the other computer
+the call is a relay request from a computer of its group: never local.
+
+- `hooks/usePeerComputers.ts` reads who is in the group (`GET /api/relay/account`) and,
+  per online computer, its `/api/sessions`, `/api/sessions/ui-state` and the
+  `/api/agent/running/events` stream. `lib/peer-projects.ts` turns that into rows as that
+  computer's own sidebar orders them: its saved order, pinned projects first, without
+  what it archived or its scheduled runs.
+- The rows only open (`components/PeerProjects.tsx`). A row asks the window to show that
+  computer at that session or folder; there the row has its menu, its unread mark and
+  every other action. So pins, archive, renames and unread state stay each computer's
+  own, and nothing is written across computers from a list.
+- Who can show another computer (`lib/computer-host.ts`): the desktop app marks its
+  windows with `window.__PI_COMPUTER_HOST__` (the window for another computer also names
+  the computer the person sits at) and a row navigates to
+  `https://pi-desktop.invalid/open-computer?id=…&path=…`, which the shell intercepts
+  (`src-tauri/src/backend.rs`); the phone's entry page exposes
+  `__piShellOpenComputer(id, path)` to the app it frames. Both accept only a computer of
+  the list and an app page (`/`, `/?session=…`, `/?cwd=…`). A plain browser tab has
+  neither, so it lists no other computers: a row there could not open.
+- The order is the same from every seat: the computer the person sits at first, then
+  the others by name. The page of another computer therefore draws the seat's projects
+  above its own.
+- The desktop app keeps the window's frame (position, size, maximized, full screen)
+  when it swaps between this computer's window and the window for another computer.
+- An offline computer is one dimmed row; its sessions are not shown from a stale copy.
+  Every computer of the group has to run a version with the forwarding route; an older
+  one is listed as "loading" and opens from its row as before.
+
+### Shared models
+
+A computer can take its models from another computer of its group (Settings › Remote
+relay, **Models**): that computer's sign-ins and API keys, its custom providers
+(`models.json`), its downloaded catalogs, and which models are enabled and the default.
+The choice is per computer and made on that computer; the other one stays the only
+place where models are changed (`lib/shared-models.ts`).
+
+- **Sign-ins are not copied.** Refresh tokens of the subscription sign-ins are
+  single-use: two computers refreshing would sign each other out. The computer that
+  holds the sign-in keeps refreshing it and hands out the current access token
+  (`GET /api/models/shared`, refreshed first when less than 20 minutes remain). The
+  follower never receives a refresh token and asks again before its token runs out: the
+  model runtime's credential store is replaced (`credentialStore()`), and the SDK's
+  "refresh under the lock" call becomes "ask the other computer".
+- **Only the servers of the group may ask.** `/api/models/shared` answers only a
+  request the connector marked as coming from a computer of the list
+  (`relayPeerOf()`, `lib/relay/mark.ts`; a phone's session has no such mark, and a client
+  header of that name is dropped). The forwarding route and the local port for another
+  computer both refuse the path, so no page reads another computer's keys, on a computer
+  or a phone.
+- What arrives is kept under `<agent dir>/pi-web/shared-models/` (private files), so a
+  restart does not need the other computer. API keys keep working while it is away;
+  a sign-in works until its access token runs out, then the request fails naming the
+  computer that holds it.
+- `createAppModelRuntime()` is where it takes effect, for every runtime in the app. The
+  enabled models and the default are written into this computer's `settings.json` (pi
+  reads them there), and its own values are put back when it stops following.
+- While following, the routes that change models here answer 409 (API keys, sign in and
+  out, `models.json`, default, enabled models, catalog refresh), and Settings › Models
+  shows the other computer's configuration with a note.
+- A computer that follows has no models of its own to give, so chains and loops are
+  refused.
+
+Limits: a key written as an environment variable or a command (`$NAME`, `!command`) and
+a provider at a `localhost` address only work on the computer they were written for; the
+standalone `pi` CLI on the follower still reads its own files; sessions already open keep
+the runtime they started with.
+
+Verified by `lib/shared-models.test.mjs`, `lib/shared-models-runtime.test.mjs` (the
+SDK's real model runtime on another computer's credentials: renewal, expiry with the
+other computer away), `lib/relay/peer-forward.test.mjs`, `lib/peer-projects.test.mjs`,
+`lib/computer-host.test.mjs` and `e2e/relay-account.mjs` (the merged sidebar in a
+desktop window, in the window for another computer and on a phone; one computer
+following the other's models and going back).
+
 ## Spike results (2026-11-02)
 
 Prototype in the scratchpad (no crypto, one local process standing in for relay +
