@@ -19,6 +19,11 @@ import { fileURLToPath } from "node:url";
 import { chromium, devices, webkit } from "playwright";
 import { createRelay } from "../relay/server.mjs";
 
+// WebKit reports a ResizeObserver that could not deliver in one frame as a page error. It is a
+// notice about layout timing, not an exception; the app's own error reporting drops it too
+// (lib/telemetry/client.ts).
+const isBrowserNotice = (message) => typeof message === "string" && message.startsWith("ResizeObserver loop");
+
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const engines = process.argv.slice(2).length ? process.argv.slice(2) : ["chromium", "webkit"];
 const ADMIN = "e2e-admin-token";
@@ -278,7 +283,7 @@ try {
     currentPage = page;
     page.on("console", (m) => consoleLines.push(`[${engine}] ${m.type()}: ${m.text()}`.slice(0, 240)));
     const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("pageerror", (e) => isBrowserNotice(e.message) || errors.push(e.message));
     const phone = `${engine} phone`;
 
     // The desktop window of the first computer showing the second.
@@ -292,7 +297,7 @@ try {
       }, laptopId);
       const view = await desktop.newPage();
       const viewErrors = [];
-      view.on("pageerror", (e) => viewErrors.push(e.message));
+      view.on("pageerror", (e) => isBrowserNotice(e.message) || viewErrors.push(e.message));
       // The address the app claims to open its native menu: here it just must be asked for.
       // 204: the app swallows the navigation, so the page stays where it is.
       const asked = [];
@@ -348,7 +353,7 @@ try {
       await desktop.addInitScript(() => { Object.defineProperty(window, "__PI_COMPUTER_HOST__", { value: Object.freeze({}) }); });
       const view = await desktop.newPage();
       const viewErrors = [];
-      view.on("pageerror", (e) => viewErrors.push(e.message));
+      view.on("pageerror", (e) => isBrowserNotice(e.message) || viewErrors.push(e.message));
       const asked = [];
       await view.route("https://pi-desktop.invalid/**", (route) => { asked.push(route.request().url()); return route.fulfill({ status: 204 }); });
       await view.goto(laptop.origin);
