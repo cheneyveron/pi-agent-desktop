@@ -15,7 +15,8 @@ Deploying: [remote-relay-deploy.md](remote-relay-deploy.md).
 | Desktop connector, storage, request mark, runtime | `lib/relay/connector.ts`, `store.ts`, `mark.ts`, `runtime.ts`; boot in `instrumentation-node.ts` |
 | Settings and routes | `components/RelaySection.tsx`, `app/api/relay/**` |
 | Phone client, shell, tunnel worker, build | `lib/relay/phone-client.ts`, `relay-shell/`, `scripts/build-relay-shell.mjs` (`npm run relay:shell`) |
-| Tests | `lib/relay/*.test.mjs`, `relay/server.test.mjs`, `e2e/relay.mjs` (browser, production build) |
+| Device account (several computers, one list of phones) | `lib/relay/account.ts`, the account parts of `relay/server.mjs` and `connector.ts`, `app/api/relay/account/**`, `relay-shell/desktops.ts` |
+| Tests | `lib/relay/*.test.mjs`, `relay/*.test.mjs`, `relay-shell/*.test.mjs`, `e2e/relay.mjs` and `e2e/relay-account.mjs` (browser, production build) |
 
 ## Goal and threat model
 
@@ -27,7 +28,7 @@ forwards traffic.
 |---|---|---|
 | Desktop Pi | everything (it runs the agent) | — |
 | Paired phone | owner-level access (same as the computer's own window) | — |
-| Relay server | availability, the agent id, traffic volume and timing | read or alter any request, response or page code; run commands |
+| Relay server | availability, the agent id, traffic volume and timing; with a device account, the names and public keys of its computers and phones, and taking any of them off | read or alter any request, response or page code; run commands; put a computer or a phone on the account |
 | Entry host (static site serving the phone shell) | the shell's code | it is trusted code; it must be separate from the relay so a relay compromise cannot swap it |
 | Network, push services | nothing | read anything (TLS, Noise, Web Push encryption) |
 
@@ -125,6 +126,98 @@ to copy its link rather than use the one-phone ticket there.
   sends Web Push directly (no relay). The tunnel worker carries the push and
   notification-click handlers from `public/sw.js`.
 
+## Device account
+
+Several computers of one person share an **account** on the relay: a list of the
+computers and of the paired phones. A phone paired with any computer reaches all of
+them, and the shell's menu switches between them. Phase 1 covers the phone; the
+desktop's "switch backend" menu still takes addresses it can reach directly (phase 2).
+
+The relay stores and hands out the list, shows who is online, and cuts off whatever is
+taken off it. It cannot add to it. A phone has owner-level access and the relay is a
+machine on the public internet, so "who may connect" is never the relay's word:
+
+| | Who decides | How the others know |
+|---|---|---|
+| A phone joins | the computer it paired with (QR ticket, approve, six-digit code, as before) | that computer signs a new list |
+| A computer joins | a computer already on the list, in its own window | it signs a new list |
+| Anything leaves | any computer on the list, or the relay by dropping it | the signed list; the relay also disconnects it at once |
+
+### The list
+
+One JSON document (`AccountDoc` in `lib/relay/account.ts`), at most 48 KiB, 16 computers
+and 32 phones: the account id, a version number, the account's public key, the computers
+(agent id, name, signing key, Noise key), the phones (id, name, Noise key), and the
+account's secrets sealed once per computer. It is signed with the **account key** (ECDSA
+P-256), whose private half only the computers hold, inside those sealed secrets (X25519
+ephemeral-static, HKDF-SHA256, AES-256-GCM, bound to the account and the computer).
+
+A computer takes a list only when all of these hold (`verifyEnvelope`):
+
+- the signature verifies under the account key it has pinned, or under a newer key
+  reached from that one by a chain of rotation links, each signed by the key before it;
+- the account id is the one it joined (the id is the hash of the first key);
+- the version is not older than the newest it has seen (it keeps that on disk in
+  `relay-account.json`, so a relay cannot roll the list back to bring a removed phone back);
+- it is on the list itself, and can open its sealed copy of the secrets.
+
+A list that fails is refused and reported in Settings; the computer keeps the last good
+one. Each computer mirrors the verified phones into `relay-devices.json`, which is what
+the Noise responder and every existing check already read.
+
+### Joining
+
+The join token (`pij1_…`, copied from a computer on the account) carries the relay
+address, the entry page, the account id and a **join secret**. From the secret:
+
+- `joinId`, shown to the relay, which holds only its hash: it lets an unregistered
+  computer wait at the relay without the admin token;
+- `requestKey`, an HMAC over the join request, so the relay cannot make up requests;
+- `pinKey`: the list carries an HMAC of the account key under it. That is how a
+  newcomer, who has no key pinned yet, knows the list it is handed is the real account's
+  and not one the relay wrote.
+
+The newcomer sends a request (name, keys, HMAC); the relay passes it to the computers
+online; one of them shows it and, on **Allow**, signs a list that includes the
+newcomer and seals the secrets for it. The token alone admits nobody: without the click
+the newcomer stays in the "waiting" state, in which no phone can reach it.
+
+Removing a computer replaces the account key (with a rotation link, so the others
+follow) and the join secret, so the removed computer can neither sign lists nor let
+others in; the relay unregisters it. A computer that leaves by itself keeps neither.
+A relay that lost its data takes the list back from the first computer that reconnects:
+the list is signed, so the relay has nothing to decide.
+
+What the relay can still do: refuse service, hide a newer list from a computer that was
+offline (it then keeps accepting a phone removed in the meantime until it sees the
+newer list; a phone removed while all computers are online is cut off everywhere at
+once), and see names and public keys.
+
+### On the phone
+
+After connecting, the shell asks the computer it is connected to for the others
+(`GET /api/relay/account` through the tunnel: names and Noise keys) and keeps the answer;
+it trusts it as it trusts that computer, never the relay. Switching reconnects to the
+other computer with the same phone key and that computer's Noise key.
+
+Every computer's app runs on the same origin, so the state the app keeps in the browser
+would mix. On a switch the shell sets one computer's `localStorage` aside (in its
+IndexedDB) and brings the other's back, before the app loads; `sessionStorage` is
+cleared. Keys that describe the phone itself (theme, language, text size: `SHARED_KEYS`
+in `relay-shell/desktops.ts`) stay put; any key not on that list belongs to one computer.
+
+Web Push: a phone has one subscription for the entry page, so the computers of an
+account push with one VAPID key pair, kept in the account's secrets (the creating
+computer's). Through the relay `/api/push/config` hands out that key; a computer's own
+browser and Tailscale phones keep the computer's own key. A phone gets notifications
+from the computers it has opened at least once, since the app registers its subscription
+with the computer it is talking to. A computer taken off the account still knows the
+shared push key: it could send notifications to those phones, nothing more.
+
+Verified by `lib/relay/account.test.mjs`, `relay/account.test.mjs`,
+`lib/relay/connector-account.test.mjs` (real relay and connectors, including a relay
+that lies) and `e2e/relay-account.mjs` (two Pi servers, Chromium and WebKit).
+
 ## Spike results (2026-11-02)
 
 Prototype in the scratchpad (no crypto, one local process standing in for relay +
@@ -194,6 +287,9 @@ steps were reproduced by hand).
 | R2 E2E | Noise IK / IKpsk2 module, pairing QR, device registry and revoke UI, request marking in the proxy | cross-runtime vectors; tamper / replay / wrong-key tests; a test that the relay sees only ciphertext; mutation tests |
 | R3 product | push through the tunnel worker, PWA manifest on E, Settings section, relay Dockerfile, entry-host build, deploy guide | end-to-end on a deployed relay |
 | R4 hardening | independent adversarial review, rate limits, reconnect and resume, real iPhone test | review findings closed |
+| R5 device account, phone | signed list on the relay, joining by token and approval, shell switcher, per-computer app state, shared push key | `e2e/relay-account.mjs`; not yet on a deployed relay |
+| R6 device account, desktop | reach another computer of the account from the desktop app through the relay (the backend menu) | not started |
+| R7 headless computers | a Docker server joins without a window | not started |
 
 Deployment choice (Hong Kong vs mainland, entry host) is deferred until R3; everything
 before that runs on localhost.

@@ -202,10 +202,10 @@
     },
     "app/api/push/subscribe/route.ts": {
       "risk": "low",
-      "drift": 12,
-      "structuralDrift": 12,
+      "drift": 15,
+      "structuralDrift": 15,
       "disposition": "accepted",
-      "reason": "Binds a subscription to its Tailscale login or relay device, so revoking either stops that phone's notifications."
+      "reason": "Binds a subscription to its Tailscale login or relay device, so revoking either stops that phone's notifications. A relay subscription also records which VAPID key it was given."
     },
     "app/api/sessions/[id]/context/route.ts": {
       "risk": "low",
@@ -1195,10 +1195,10 @@
     },
     "lib/push-client.ts": {
       "risk": "medium",
-      "drift": 70,
-      "structuralDrift": 70,
+      "drift": 82,
+      "structuralDrift": 82,
       "disposition": "accepted",
-      "reason": "Fork adds the tap-driven enable/disable/test path iOS requires (permission only from a user gesture in a Home Screen web app) and pushRegistration(), which never waits on serviceWorker.ready unbounded: dev builds and the desktop shell register no worker."
+      "reason": "Fork adds the tap-driven enable/disable/test path iOS requires (permission only from a user gesture in a Home Screen web app) and pushRegistration(), which never waits on serviceWorker.ready unbounded: dev builds and the desktop shell register no worker. setupPushSubscription() resubscribes when the existing subscription was made with another server key (a computer joined a device account, or the phone switched computers)."
     },
     "lib/request-security.ts": {
       "risk": "high",
@@ -1404,11 +1404,11 @@
       "reason": "Shared types carry fork fields: routed model and cache warming info, Chats workspaceKind/chatFolder, phone follow, sidebar row time. Type conflicts surface in tsc."
     },
     "lib/web-push.ts": {
-      "risk": "medium",
-      "drift": 208,
-      "structuralDrift": 208,
+      "risk": "high",
+      "drift": 255,
+      "structuralDrift": 255,
       "disposition": "accepted",
-      "reason": "Fork adds failed / waiting-for-you pushes (notifySessionEvent, sessionPushPayload), a caller-supplied session name that skips SessionManager.listAll(), and per-device test send / unsubscribe. An upstream rewrite of the notifier must keep all three event kinds, 404/410 pruning, and sendTest rethrowing delivery errors. Subscriptions made through the encrypted relay carry relayDevice and are skipped once that device is revoked (isRelayDevicePaired)."
+      "reason": "Fork adds failed / waiting-for-you pushes (notifySessionEvent, sessionPushPayload), a caller-supplied session name that skips SessionManager.listAll(), and per-device test send / unsubscribe. An upstream rewrite of the notifier must keep all three event kinds, 404/410 pruning, and sendTest rethrowing delivery errors. Subscriptions made through the encrypted relay carry relayDevice and are skipped once that device is revoked (isRelayDevicePaired). With a device account (docs/remote-relay.md) relay subscriptions record the VAPID public key they were made with (vapid) and are pushed to with the account's shared key pair (accountVapidKeys); a subscription whose key this computer no longer holds is dropped."
     },
     "lib/worktree.ts": {
       "risk": "medium",
@@ -1461,6 +1461,13 @@
       "structuralDrift": 129,
       "disposition": "accepted",
       "reason": "Backports upstream fix 0f36ef55 (see docs/merge-history.md, evolution mode batch 1); on a later port prefer upstream's version and re-check the fork lines around it. scripts/lan-server.mjs, which upstream does not have, uses it too."
+    },
+    "app/api/push/config/route.ts": {
+      "risk": "low",
+      "drift": 9,
+      "structuralDrift": 9,
+      "disposition": "accepted",
+      "reason": "A phone on the relay gets the device account's shared VAPID public key, so one subscription serves every computer of the account; everyone else gets this computer's own."
     }
   },
   "forkOwnedPaths": [
@@ -1552,6 +1559,7 @@
     "reduce": "Drift that can be removed without losing anything — desktop-only code that belongs in components/desktop/, or fork additions sitting in an upstream file that can move to a fork-owned one. Act on these."
   },
   "decisionLog": [
+    "2026-12-28 — Device account on the relay (docs/remote-relay.md, 'Device account'): several computers share one signed list of phones; the relay stores it and can only remove from it. lib/web-push.ts, lib/push-client.ts and the push config/subscribe routes carry the account's shared VAPID key for phones on the relay; lib/web-push.ts crosses the high threshold (255). Everything else is fork-owned (lib/relay/account.ts, relay/, relay-shell/desktops.ts, app/api/relay/account/**).",
     "2026-11-03 — End-to-end encrypted relay (docs/remote-relay.md): PwaRegistration, push/subscribe and open-in-explorer gain small fork edits; lib/web-push.ts binds relay subscriptions. Markers in components/fork-extractions.test.mjs pin the relay wiring in proxy.ts, instrumentation-node.ts, desktop-api-auth.ts and SettingsPanel.tsx.",
     "2026-11-01 — Remote access (PR 194): lib/web-push.ts and lib/push-client.ts carry the phone push events and the iOS tap-to-enable path; lib/request-security.ts and proxy.ts gate the Tailscale Serve hostname on Tailscale-User-Login and refuse Funnel traffic. Markers in components/fork-extractions.test.mjs pin the wiring.",
     "2026-10-21 — MarkdownBody now integrates @lobehub/streamdown through fork-owned StreamingMarkdown and useStreamingMarkdown, retaining Pi's remark/rehype pipeline, widgets, final-text flush and document-scoped fallbacks. Stable block caching and paced word fades replace full-document parsing on every streamed snapshot; no Lobe UI theme is imported. Browser replay measures parse volume against the former 120ms strategy.",

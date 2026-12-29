@@ -98,9 +98,38 @@ its storage with the installed app (Chrome does).
 Remove a lost phone in Settings › Remote relay › Paired phones: it is disconnected at once
 and its notifications stop.
 
+## 5. More computers (device group)
+
+One phone can reach several of your computers. All of them use the same relay and entry
+page, and the relay must be the version that knows device groups (update `relay/` on the
+server and `docker compose up -d --build`; an older relay shows "too old for device
+groups" in Settings).
+
+1. On a computer already connected: Settings › Remote relay › **Start a device group**.
+   Its paired phones become the group's phones.
+2. On the same computer: **Copy join token**.
+3. On another computer: Settings › Remote relay, paste the token under **Join token from
+   another computer**, name the computer, **Join**. It needs no relay address and no admin
+   token: the join token carries the address. It shows "Waiting to join".
+4. Back on the first computer: **Allow** the request. Allow only your own computers: a
+   computer in the group has the same access as the others, including their phones.
+5. On the phone, tap the status button in the corner: the menu lists the computers.
+   Tapping one opens it. Drafts and the last open session are kept per computer; theme
+   and language follow the phone.
+
+Removing a computer (**Remove** next to it, on another computer of the group) cuts it off
+at once and replaces the join token. Removing a phone on any computer removes it from
+all of them. For notifications from a computer, open it on the phone once.
+
+Treat the join token like a password until every computer has joined; it admits nobody
+without the **Allow** click, but it lets a stranger ask.
+
 ## Security notes
 
 - The relay sees which desktop is connected, how many bytes flow and when, never content.
+- With a device group the relay also stores the list of computers and phones (names and
+  public keys). It can take entries off (cutting them off) but cannot add any: additions
+  are signed by a computer already in the group, and every computer checks that.
 - Phones are authenticated by their own keys (Noise IK); the relay admin token only lets a
   desktop register.
 - A paired phone has owner-level access (terminals, sessions), like the computer's own
