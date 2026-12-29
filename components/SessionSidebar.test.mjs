@@ -58,7 +58,9 @@ test("archived projects sit in a folded Archive group and need a restore before 
   assert.match(source, /onContextMenu=\{\(e\) => openProjectMenu\(e, group\.projectRoot, archived\)\}/);
   assert.match(source, /onRestore=\{\(\) => restoreProject\(projectMenu\.root\)\}/);
   // The group sits after the project list and unfolds for a search.
-  assert.match(source, /activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)\)\}\s*\{!projectsSectionFolded && archivedProjects\.length > 0 && \(\s*<ArchivedProjectsSection/);
+  // Archive stays last in the list: after this computer's projects and those of the
+  // other computers of its device group.
+  assert.match(source, /activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)\)\}\s*\{\/\*[^*]*\*\/\}\s*\{!projectsSectionFolded && peerComputers\.host && peerComputers\.after\.length > 0 && \(\s*<PeerProjects computers=\{peerComputers\.after\}[^>]*\/>\s*\)\}\s*\{!projectsSectionFolded && archivedProjects\.length > 0 && \(\s*<ArchivedProjectsSection/);
   assert.match(source, /const archiveShown = archiveExpanded \|\| Boolean\(trimmedSessionQuery\)/);
   // Unfolding an archived project must not select it (that opens a composer there).
   assert.match(source, /if \(archived\) \{\s*setExpandedArchivedProjects\(\(prev\) => toggleId\(prev, group\.projectRoot\)\);\s*return;\s*\}/);
@@ -510,4 +512,20 @@ test("the project order is the server's, never localStorage, and dragging stays 
   assert.match(sidebar, /pinnedProjects\.has\(root\) === pinnedProjects\.has\(source\)/);
   assert.doesNotMatch(sidebar, /APP_PREF_KEYS\.projectOrder/);
   assert.doesNotMatch(prefs, /projectOrder/);
+});
+
+test("the projects of the other computers of the device group sit in the same list, and only where a window can show them", () => {
+  // Above this computer's projects: the computer the person sits at, when this page is shown from there.
+  const before = source.indexOf("<PeerProjects computers={peerComputers.before}");
+  const own = source.indexOf(": activeProjects.map((group) => renderProjectGroup(group))");
+  const after = source.indexOf("<PeerProjects computers={peerComputers.after}");
+  assert.ok(before !== -1 && own !== -1 && after !== -1);
+  assert.ok(before < own && own < after);
+  // Without a host (a plain browser tab) a row of another computer could not open: none are drawn.
+  assert.equal(source.match(/peerComputers\.host && peerComputers\.(?:before|after)\.length > 0 && \(\s*<PeerProjects/g)?.length, 2);
+  // A folded Projects section folds them too, and the search box filters them.
+  assert.equal(source.match(/\{!projectsSectionFolded && peerComputers\.host/g)?.length, 2);
+  assert.equal(source.match(/<PeerProjects [^>]*query=\{trimmedSessionQuery\}/g)?.length, 2);
+  // This computer's own projects name it only when seen from elsewhere.
+  assert.match(source, /\{peerComputers\.selfLabel && <ComputerTag name=\{peerComputers\.selfLabel\} \/>\}/);
 });

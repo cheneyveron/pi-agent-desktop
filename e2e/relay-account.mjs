@@ -11,7 +11,7 @@
 // a window joins from PI_RELAY_JOIN_TOKEN.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -87,9 +87,12 @@ const logs = {};
 const consoleLines = [];
 
 /** One computer: a production Pi server with its own agent dir. */
-async function computer(name, extraEnv = {}) {
+async function computer(name, extraEnv = {}, seed = () => {}) {
   const port = await free();
-  const env = { ...process.env, NODE_ENV: "production", PI_WEB_DESKTOP_BUILD: "1", PI_CODING_AGENT_DIR: temp(name), PI_WEB_DISABLE_SCHEDULER: "1", ...extraEnv };
+  const dir = temp(name);
+  // Before startup, so the first scan of the session catalogue sees it.
+  seed(dir);
+  const env = { ...process.env, NODE_ENV: "production", PI_WEB_DESKTOP_BUILD: "1", PI_CODING_AGENT_DIR: dir, PI_WEB_DISABLE_SCHEDULER: "1", ...extraEnv };
   delete env.__NEXT_PRIVATE_ORIGIN;
   delete env.__NEXT_PRIVATE_STANDALONE_CONFIG;
   const child = spawn(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(port)], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -102,7 +105,41 @@ async function computer(name, extraEnv = {}) {
   const api = (path, init) => fetch(`${origin}${path}`, { ...init, signal: AbortSignal.timeout(20_000) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
   const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const state = () => api("/api/relay").then((r) => r.body);
-  return { name, api, post, state };
+  return { name, api, post, state, origin, dir };
+}
+
+/** One project with one session, as pi writes them. */
+function seedSession(agentDir, project, id, firstMessage) {
+  const cwd = join(agentDir, project);
+  mkdirSync(cwd, { recursive: true });
+  const sessionDir = join(agentDir, "sessions", "e2e");
+  mkdirSync(sessionDir, { recursive: true });
+  const timestamp = "2026-08-23T00:00:00.000Z";
+  const entries = [
+    { type: "session", version: 3, id, timestamp, cwd },
+    { type: "message", id: "m1", parentId: null, timestamp, message: { role: "user", content: firstMessage } },
+    { type: "message", id: "m2", parentId: "m1", timestamp, message: { role: "assistant", content: [{ type: "text", text: "Done." }] } },
+  ];
+  writeFileSync(join(sessionDir, `2026-08-23T00-00-00-000Z_${id}.jsonl`), entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+}
+
+/** The first computer's models: a key, a sign-in with its refresh token, a provider of its own, a default. */
+function seedModels(agentDir) {
+  writeFileSync(join(agentDir, "auth.json"), JSON.stringify({
+    openrouter: { type: "api_key", key: "sk-e2e-laptop" },
+    anthropic: { type: "oauth", refresh: "REFRESH-E2E", access: "access-e2e", expires: Date.now() + 10 * 3_600_000 },
+  }), { mode: 0o600 });
+  writeFileSync(join(agentDir, "models.json"), JSON.stringify({
+    providers: {
+      "e2e-gateway": {
+        baseUrl: "http://127.0.0.1:9/v1",
+        api: "openai-completions",
+        apiKey: "sk-gateway-laptop",
+        models: [{ id: "e2e-model", name: "E2E model", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8000, maxTokens: 1000 }],
+      },
+    },
+  }));
+  writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "e2e-gateway", defaultModel: "e2e-model" }));
 }
 
 try {
@@ -120,7 +157,10 @@ try {
   const entry = `http://localhost:${shellPort}`;
 
   console.log("starting two Pi servers");
-  const [laptop, mini] = await Promise.all([computer("laptop"), computer("mini")]);
+  const [laptop, mini] = await Promise.all([
+    computer("laptop", {}, (dir) => { seedSession(dir, "proj-alpha", "laptop-s1", "Laptop first task"); seedModels(dir); }),
+    computer("mini", {}, (dir) => seedSession(dir, "proj-beta", "mini-s1", "Mini first task")),
+  ]);
   console.log("servers up");
 
   const configured = await laptop.api("/api/relay", {
@@ -168,6 +208,67 @@ try {
   assert.equal(throughLaptop.account.joinToken, undefined);
   step("the first computer reaches the second through a local port and the relay");
 
+  // The same API call answered by the other computer: what the sidebar lists its sessions from.
+  const forwarded = await laptop.api(`/api/relay/peers/${miniId}/x/api/sessions`);
+  assert.equal(forwarded.status, 200, JSON.stringify(forwarded.body));
+  assert.deepEqual(forwarded.body.sessions.map((session) => session.id), ["mini-s1"]);
+  assert.equal((await laptop.api(`/api/relay/peers/${miniId}/x/api/sessions/ui-state`)).status, 200);
+  assert.equal((await laptop.api(`/api/relay/peers/${miniId}/x/api/relay`)).status, 404, "no hop on to a third computer");
+  assert.equal((await laptop.api(`/api/relay/peers/${miniId}/x/_next/static/x.js`)).status, 404, "only the API");
+  assert.equal((await laptop.api(`/api/relay/peers/${"x".repeat(22)}/x/api/sessions`)).status, 404);
+  // Forwarded, the call is a remote one there: what only the other computer's own window may do stays refused.
+  const viaForward = await laptop.api(`/api/relay/peers/${miniId}/x/api/models/source`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: laptopId }) });
+  assert.equal(viaForward.status, 403, JSON.stringify(viaForward.body));
+  step("one computer answers API calls for another, as a remote and never for its relay routes");
+
+  // One set of models: the second computer takes the first one's.
+  const miniModels = () => mini.api(`/api/models?cwd=${encodeURIComponent(join(mini.dir, "proj-beta"))}`).then((r) => r.body);
+  const hasGateway = (models) => models.modelList.some((model) => model.provider === "e2e-gateway" && model.id === "e2e-model");
+  assert.equal(hasGateway(await miniModels()), false);
+  const ownProviders = (await mini.api("/api/auth/providers")).body;
+  assert.equal(ownProviders.apiKeyProviders.find((provider) => provider.id === "openrouter")?.configured, false);
+  assert.equal(ownProviders.oauthProviders.find((provider) => provider.id === "anthropic")?.loggedIn, false);
+  assert.equal((await mini.api("/api/models/source")).body.source, null);
+  assert.deepEqual((await mini.api("/api/models/source")).body.computers.map((c) => [c.name, c.online]), [["Laptop", true]]);
+  // A computer's sign-ins and keys are for the servers of its group: not for a page, here or through another computer.
+  assert.equal((await laptop.api("/api/models/shared")).status, 404);
+  assert.equal((await fetch(`${opened.body.url}api/models/shared`)).status, 404);
+  assert.equal((await laptop.api(`/api/relay/peers/${miniId}/x/api/models/shared`)).status, 404);
+  const setSource = (who, source) => who.api("/api/models/source", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) });
+  assert.equal((await setSource(mini, "x".repeat(22))).status, 404);
+  const following = await setSource(mini, laptopId);
+  assert.equal(following.status, 200, JSON.stringify(following.body));
+  assert.deepEqual([following.body.source.name, following.body.source.online, following.body.error], ["Laptop", true, null]);
+  const shared = await miniModels();
+  assert.equal(hasGateway(shared), true, "the first computer's own provider is offered on the second");
+  assert.deepEqual(shared.defaultModel, { provider: "e2e-gateway", modelId: "e2e-model" });
+  // The settings show the first computer's sign-in and key as this computer's state.
+  const providers = (await mini.api("/api/auth/providers")).body;
+  assert.equal(providers.apiKeyProviders.find((provider) => provider.id === "openrouter")?.configured, true);
+  assert.equal(providers.oauthProviders.find((provider) => provider.id === "anthropic")?.loggedIn, true);
+  assert.doesNotMatch(JSON.stringify(providers), /sk-e2e-laptop|access-e2e/);
+  const kept = readFileSync(join(mini.dir, "pi-web", "shared-models", "credentials.json"), "utf8");
+  assert.match(kept, /sk-e2e-laptop/);
+  assert.match(kept, /access-e2e/);
+  assert.doesNotMatch(kept, /REFRESH-E2E/, "the refresh token stays on the computer that holds the sign-in");
+  assert.equal(existsSync(join(mini.dir, "auth.json")) && /sk-e2e-laptop|access-e2e/.test(readFileSync(join(mini.dir, "auth.json"), "utf8")), false, "nothing is written into the second computer's own auth.json");
+  // While it follows, its models are changed on the other computer only.
+  assert.equal((await mini.post("/api/auth/api-key/openrouter", { apiKey: "sk-other" })).status, 409);
+  assert.equal((await mini.api("/api/models/default", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: { provider: "e2e-gateway", modelId: "e2e-model" } }) })).status, 409);
+  assert.equal((await mini.api("/api/models-config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providers: {} }) })).status, 409);
+  const shownConfig = (await mini.api("/api/models-config")).body;
+  assert.ok(shownConfig.providers["e2e-gateway"], "the settings show the other computer's providers");
+  assert.doesNotMatch(JSON.stringify(shownConfig), /sk-gateway-laptop/);
+  // A computer that follows has no models of its own to give, so the two cannot follow each other.
+  assert.equal((await setSource(laptop, miniId)).status, 409);
+  // A change on the first computer reaches the second.
+  writeFileSync(join(laptop.dir, "settings.json"), JSON.stringify({ defaultProvider: "e2e-gateway", defaultModel: "e2e-model", defaultThinkingLevel: "low" }));
+  await waitFor(async () => {
+    await mini.api("/api/models/source");
+    return JSON.parse(readFileSync(join(mini.dir, "settings.json"), "utf8")).defaultThinkingLevel === "low";
+  }, "the first computer's new default to reach the second", 60_000);
+  step("the second computer uses the first one's keys, sign-in and models, without its refresh token");
+
   for (const engine of engines) {
     console.log(`[${engine}]`);
     const browser = await (engine === "webkit" ? webkit : chromium).launch();
@@ -184,13 +285,18 @@ try {
     {
       const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       // What the app's remote window sets before the page runs (src-tauri/src/backend.rs).
-      await desktop.addInitScript(() => { Object.defineProperty(window, "__PI_REMOTE_BACKEND__", { value: true }); });
+      await desktop.addInitScript((viewer) => {
+        Object.defineProperty(window, "__PI_REMOTE_BACKEND__", { value: true });
+        // The window also says which computer the person sits at (src-tauri/src/backend.rs).
+        Object.defineProperty(window, "__PI_COMPUTER_HOST__", { value: Object.freeze({ viewer }) });
+      }, laptopId);
       const view = await desktop.newPage();
       const viewErrors = [];
       view.on("pageerror", (e) => viewErrors.push(e.message));
       // The address the app claims to open its native menu: here it just must be asked for.
-      let menuAsked = false;
-      await view.route("https://pi-desktop.invalid/**", (route) => { menuAsked = true; return route.abort(); });
+      // 204: the app swallows the navigation, so the page stays where it is.
+      const asked = [];
+      await view.route("https://pi-desktop.invalid/**", (route) => { asked.push(route.request().url()); return route.fulfill({ status: 204 }); });
       await view.goto(opened.body.url);
       await view.getByText("New Session").first().waitFor({ timeout: 60_000 });
       // The sidebar says whose sessions these are, and that row opens the switch menu.
@@ -214,13 +320,75 @@ try {
       // Shown from another computer, the second computer's group settings stay its own.
       assert.equal((await inView("/api/relay/account", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "leave" }) })).status, 403);
       assert.equal((await inView(`/api/relay/peers/${laptopId}`, { method: "POST" })).status, 403);
+      // One sidebar: the first computer's projects are listed here too. It is the computer
+      // the person sits at, so it comes first and is not named; the second computer's are.
+      const laptopProject = view.locator(`.sidebar-peer-project[data-computer="${laptopId}"]`).filter({ hasText: "proj-alpha" });
+      await laptopProject.waitFor({ timeout: 30_000 });
+      await laptopProject.getByText("Laptop first task").waitFor({ timeout: 30_000 });
+      assert.equal(await laptopProject.locator(".sidebar-project-tree-computer").count(), 0);
+      const miniProject = view.locator(".sidebar-project-tree-group:not(.sidebar-peer-project)").filter({ hasText: "proj-beta" });
+      assert.equal((await miniProject.locator(".sidebar-project-tree-computer").innerText()).trim(), "Mini");
+      assert.ok((await laptopProject.boundingBox()).y < (await miniProject.boundingBox()).y, "the computer the person sits at comes first");
       await view.screenshot({ path: join(out, `${engine}-desktop-peer.png`) });
+      // Its session opens by asking the window for this computer's own window, at that session.
+      await laptopProject.getByText("Laptop first task").click();
+      await waitFor(async () => asked.some((url) => url.startsWith("https://pi-desktop.invalid/open-computer?")), "the window to be asked for the session", 10_000);
+      const request = new URL(asked.find((url) => url.startsWith("https://pi-desktop.invalid/open-computer?")));
+      assert.deepEqual([request.searchParams.get("id"), request.searchParams.get("path")], ["local", "/?session=laptop-s1"]);
       assert.deepEqual(viewErrors, [], `page errors in the desktop view: ${viewErrors.join("; ")}`);
-      // Last: the click leaves the page for the address the app claims.
       await switcher.click();
-      await waitFor(async () => menuAsked, "the switch menu to be asked for", 10_000);
+      await waitFor(async () => asked.includes("https://pi-desktop.invalid/backend-switcher"), "the switch menu to be asked for", 10_000);
       await desktop.close();
-      step("a desktop window on the first computer shows the second computer's app");
+      step("a desktop window on the first computer shows the second computer's app, with both computers' projects");
+    }
+
+    // The first computer's own window: the second computer's projects sit in its sidebar.
+    {
+      const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      await desktop.addInitScript(() => { Object.defineProperty(window, "__PI_COMPUTER_HOST__", { value: Object.freeze({}) }); });
+      const view = await desktop.newPage();
+      const viewErrors = [];
+      view.on("pageerror", (e) => viewErrors.push(e.message));
+      const asked = [];
+      await view.route("https://pi-desktop.invalid/**", (route) => { asked.push(route.request().url()); return route.fulfill({ status: 204 }); });
+      await view.goto(laptop.origin);
+      await view.getByText("New Session").first().waitFor({ timeout: 60_000 });
+      const miniProject = view.locator(`.sidebar-peer-project[data-computer="${miniId}"]`).filter({ hasText: "proj-beta" });
+      await miniProject.waitFor({ timeout: 30_000 });
+      await miniProject.getByText("Mini first task").waitFor({ timeout: 30_000 });
+      assert.equal((await miniProject.locator(".sidebar-project-tree-computer").innerText()).trim(), "Mini");
+      const ownProject = view.locator(".sidebar-project-tree-group:not(.sidebar-peer-project)").filter({ hasText: "proj-alpha" });
+      await ownProject.waitFor({ timeout: 30_000 });
+      assert.equal(await ownProject.locator(".sidebar-project-tree-computer").count(), 0, "this computer's own projects are not named");
+      assert.ok((await ownProject.boundingBox()).y < (await miniProject.boundingBox()).y);
+      await view.screenshot({ path: join(out, `${engine}-desktop-merged.png`) });
+      await miniProject.getByText("Mini first task").click();
+      await miniProject.hover();
+      await miniProject.locator(".sidebar-project-tree-action").click();
+      await waitFor(async () => asked.length >= 2, "the window to be asked twice", 10_000);
+      const requests = asked.map((url) => new URL(url)).map((url) => [url.pathname, url.searchParams.get("id"), url.searchParams.get("path")]);
+      assert.deepEqual(requests, [
+        ["/open-computer", miniId, "/?session=mini-s1"],
+        ["/open-computer", miniId, `/?cwd=${encodeURIComponent(join(mini.dir, "proj-beta"))}`],
+      ]);
+      // Folding one of its projects is remembered like any other.
+      await miniProject.locator(".sidebar-project-tree-row-main").click();
+      await waitFor(async () => (await miniProject.locator(".sidebar-peer-session").count()) === 0, "the project to fold", 10_000);
+      assert.equal((await miniProject.locator(".sidebar-project-tree-count").innerText()).trim(), "(1)");
+      await miniProject.locator(".sidebar-project-tree-row-main").click();
+      assert.deepEqual(viewErrors, [], `page errors in the first computer's window: ${viewErrors.join("; ")}`);
+      await desktop.close();
+
+      // A plain browser tab could show no other computer, so it lists none.
+      const tab = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const plain = await tab.newPage();
+      await plain.goto(laptop.origin);
+      await plain.getByText("New Session").first().waitFor({ timeout: 60_000 });
+      await plain.locator(".sidebar-project-tree-group").filter({ hasText: "proj-alpha" }).waitFor({ timeout: 30_000 });
+      await plain.waitForTimeout(1500);
+      assert.equal(await plain.locator(".sidebar-peer-project, .sidebar-peer-computer").count(), 0);
+      await tab.close();
+      step("the first computer's window lists the second computer's projects, named, and asks the window to open them");
     }
 
     const pairing = await laptop.post("/api/relay/pairing", {});
@@ -280,12 +448,41 @@ try {
     assert.equal(await appFrame().evaluate(() => localStorage.getItem("pi-chat-draft-v2:e2e")), "written on the laptop", "the first computer's draft came back");
     step("switching back restores the first computer's state");
 
+    // One sidebar on the phone too: nobody sits at a computer, so every project names its own.
+    const frameUrls = [];
+    page.on("framenavigated", (frame) => { if (frame !== page.mainFrame()) frameUrls.push(frame.url()); });
+    const inApp = page.frameLocator("#app-frame");
+    const phoneMini = inApp.locator(`.sidebar-peer-project[data-computer="${miniId}"]`).filter({ hasText: "proj-beta" });
+    await phoneMini.waitFor({ state: "attached", timeout: 30_000 });
+    await phoneMini.locator(".sidebar-peer-session").filter({ hasText: "Mini first task" }).waitFor({ state: "attached", timeout: 30_000 });
+    assert.equal((await phoneMini.locator(".sidebar-project-tree-computer").textContent()).trim(), "Mini");
+    const phoneOwn = inApp.locator(".sidebar-project-tree-group:not(.sidebar-peer-project)").filter({ hasText: "proj-alpha" });
+    assert.equal((await phoneOwn.locator(".sidebar-project-tree-computer").textContent()).trim(), "Laptop");
+    assert.equal((await fromPhone(`/api/relay/peers/${miniId}/x/api/models/shared`)).status, 404, "a phone gets no computer's keys");
+    // A session of the other computer: the entry page switches to it and opens that session.
+    await phoneMini.locator(".sidebar-peer-session").filter({ hasText: "Mini first task" }).evaluate((row) => row.click());
+    await waitFor(async () => (await openComputer().catch(() => null)) === miniId, "the phone to switch to the second computer");
+    assert.ok(frameUrls.some((url) => /[?&]session=mini-s1(?:&|$)/.test(url)), `the app opened at the session: ${frameUrls.join(" ")}`);
+    assert.equal(await page.locator("#status-text").innerText(), "Mini");
+    // Seen from the second computer, the first one's projects are the listed ones.
+    await inApp.locator(`.sidebar-peer-project[data-computer="${laptopId}"]`).filter({ hasText: "proj-alpha" }).waitFor({ state: "attached", timeout: 30_000 });
+    await page.screenshot({ path: join(out, `${engine}-phone-merged.png`) });
+    // The page may ask only for computers of the list, and only for app pages.
+    await page.evaluate(() => { window.__piShellOpenComputer("x".repeat(22), "/"); window.__piShellOpenComputer(42, "/"); });
+    assert.equal(await openComputer(), miniId);
+    await page.evaluate((id) => window.__piShellOpenComputer(id, "/api/relay"), laptopId);
+    await waitFor(async () => (await openComputer().catch(() => null)) === laptopId, "the phone to switch back");
+    await page.frameLocator("#app-frame").getByText("New Session").first().waitFor({ timeout: 60_000 });
+    assert.ok(!frameUrls.some((url) => new URL(url).pathname.startsWith("/api/")), "a path that is not an app page opens the start page instead");
+    step("the phone lists every computer's projects and opens a session on another computer");
+
     // A phone cannot change who is on the account.
     assert.equal((await fromPhone("/api/relay/account", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "leave" }) })).status, 403);
     assert.equal((await fromPhone(`/api/relay/account/desktops/${miniId}`, { method: "DELETE" })).status, 403);
     assert.equal((await fromPhone("/api/relay/account/requests/anything", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "approve" }) })).status, 403);
     assert.equal((await fromPhone("/api/relay")).body.account.joinToken, undefined, "the join token never leaves the computer");
     assert.equal((await fromPhone(`/api/relay/peers/${miniId}`, { method: "POST" })).status, 403, "a phone cannot open ports on a computer");
+    assert.equal((await fromPhone("/api/models/source", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: null }) })).status, 403, "nor change whose models a computer uses");
     step("the account stays local-only: a phone cannot join, remove or approve computers");
 
     assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
@@ -299,6 +496,16 @@ try {
 
     await browser.close();
   }
+
+  // Back to its own models: what it had chosen before comes back, and the copy is gone.
+  assert.equal((await setSource(mini, null)).status, 200);
+  assert.equal((await mini.api("/api/models/source")).body.source, null);
+  assert.equal(hasGateway(await miniModels()), false);
+  assert.equal(existsSync(join(mini.dir, "pi-web", "shared-models")), false);
+  const restored = JSON.parse(readFileSync(join(mini.dir, "settings.json"), "utf8"));
+  assert.deepEqual([restored.defaultProvider, restored.defaultModel, restored.enabledModels], [undefined, undefined, undefined]);
+  assert.equal((await mini.post("/api/auth/api-key/openrouter", { apiKey: "sk-mini-own" })).status, 200);
+  step("back on its own models, the second computer's earlier choices return");
 
   // A server without a window: the join token arrives in its environment, and it
   // still waits for a computer of the group to allow it.

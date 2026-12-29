@@ -135,7 +135,8 @@ export function PeerProjects({ computers, host, query }: { computers: readonly P
               </svg>
             </span>
             <span className="sidebar-project-tree-name">{name}</span>
-            <ComputerTag name={computer.name} />
+            {/* The computer the person sits at needs no name, whichever computer's page draws it. */}
+            {computer.id !== host.viewer && <ComputerTag name={computer.name} />}
             {isCollapsed && (
               <span className="sidebar-project-tree-count" title={t("sidebar.sessionCount", { count: project.sessions.length })}>
                 ({project.sessions.length})

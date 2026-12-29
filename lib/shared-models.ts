@@ -216,6 +216,11 @@ export class SharedModels {
     writePrivateFileAtomicSync(this.stateFile, `${JSON.stringify(state, null, 2)}\n`);
   }
 
+  /** Whether an answer of the other computer is at hand: from this run, or kept on disk by an earlier one. */
+  hasCopy(): boolean {
+    return this.syncedAt !== null || this.loadCredentials() !== null;
+  }
+
   status(): SharedModelsStatus {
     return { syncedAt: this.syncedAt, error: this.error };
   }

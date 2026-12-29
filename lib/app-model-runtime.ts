@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getAgentDir, ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
 import { sharedModels } from "./shared-models-server";
@@ -32,7 +31,7 @@ async function withSharedModels<T extends Pick<CreateModelRuntimeOptions, "crede
   const shared = sharedModels();
   if (!shared.state()) return options;
   // What is on disk answers at once; a fresher answer is fetched alongside.
-  if (existsSync(shared.modelsPath) || shared.status().syncedAt !== null) void shared.sync(60_000);
+  if (shared.hasCopy()) void shared.sync(60_000);
   else await shared.sync(60_000);
   const ownModels = options.modelsPath === undefined || (typeof options.modelsPath === "string" && resolve(options.modelsPath) === resolve(join(getAgentDir(), "models.json")));
   return {
