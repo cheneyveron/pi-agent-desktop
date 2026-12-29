@@ -7,7 +7,7 @@ import { enLocale } from "./i18n/messages/en";
 import { zhCNLocale } from "./i18n/messages/zh-CN";
 import { getAgentDir } from "./session-reader";
 import { isTailscaleLoginAllowed } from "./remote-access";
-import { isRelayDevicePaired } from "./relay/runtime";
+import { accountVapidKeys, isRelayDevicePaired } from "./relay/runtime";
 
 export interface PushSubscriptionRecord {
   endpoint: string;
@@ -17,6 +17,11 @@ export interface PushSubscriptionRecord {
   login?: string;
   /** The relay device that subscribed through the encrypted relay; absent otherwise. */
   relayDevice?: string;
+  /**
+   * The VAPID public key the phone subscribed with, when it came through the relay:
+   * the device account's shared key, or this computer's own. Absent means its own.
+   */
+  vapid?: string;
 }
 
 interface PushStateFile {
@@ -38,6 +43,12 @@ interface WebPushEnvironment {
   isLoginAllowed?: (login: string) => boolean;
   /** Whether a relay device is still paired; a revoked phone stops getting pushes. */
   isRelayDevicePaired?: (deviceId: string) => boolean;
+  /**
+   * The key pair the computers of a device account share, or null on a computer on
+   * its own. A phone has one subscription for the entry page, whichever computer it
+   * has open, so every computer has to push to it with the same key.
+   */
+  accountVapidKeys?: () => PushStateFile["vapidKeys"] | null;
 }
 
 /** What happened in a session: a run finished, failed, or is waiting on a dialog. */
@@ -47,7 +58,8 @@ export type SessionPushEvent =
   | { kind: "attention"; detail?: string };
 
 export interface WebPushNotifier {
-  getVapidPublicKey: () => string;
+  /** `viaRelay`: for a phone on the relay, which gets the device account's key when there is one. */
+  getVapidPublicKey: (viaRelay?: boolean) => string;
   /** This computer's own key pair (the private half never leaves the server process). */
   getVapidKeys: () => PushStateFile["vapidKeys"];
   addSubscription: (subscription: PushSubscriptionRecord) => void;
@@ -115,6 +127,7 @@ function getDefaultEnvironment(): WebPushEnvironment {
     generateVapidKeys: () => webpush.generateVAPIDKeys(),
     isLoginAllowed: (login) => isTailscaleLoginAllowed(login),
     isRelayDevicePaired: (deviceId) => isRelayDevicePaired(deviceId),
+    accountVapidKeys: () => accountVapidKeys(),
     async listSessionNames() {
       const names = new Map<string, string>();
       try {
@@ -231,6 +244,13 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     environment.saveState(state);
   };
 
+  /** The key pair a subscription was made with: this computer's own, or the device account's. */
+  const keysFor = (subscription: PushSubscriptionRecord): PushStateFile["vapidKeys"] | null => {
+    if (!subscription.vapid || subscription.vapid === state.vapidKeys.publicKey) return state.vapidKeys;
+    const shared = environment.accountVapidKeys?.() ?? null;
+    return shared && shared.publicKey === subscription.vapid ? shared : null;
+  };
+
   // Gone subscriptions (404 / 410) are dropped; with `rethrow`, other failures reach the caller.
   const sendAll = async (
     subscriptions: PushSubscriptionRecord[],
@@ -240,8 +260,15 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     let pruned = false;
     try {
       for (const subscription of subscriptions) {
+        const keys = keysFor(subscription);
+        if (!keys) {
+          // Made with a key this computer no longer has (it left the account): it can never be reached.
+          state.subscriptions = state.subscriptions.filter((s) => s.endpoint !== subscription.endpoint);
+          pruned = true;
+          continue;
+        }
         try {
-          await environment.send(subscription, JSON.stringify(payloadFor(subscription.locale)), state.vapidKeys);
+          await environment.send(subscription, JSON.stringify(payloadFor(subscription.locale)), keys);
         } catch (error) {
           const statusCode = pushStatusCode(error);
           if (statusCode === 404 || statusCode === 410) {
@@ -270,9 +297,10 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
   };
 
   return {
-    getVapidPublicKey() {
+    getVapidPublicKey(viaRelay = false) {
       saveState();
-      return state.vapidKeys.publicKey;
+      const shared = viaRelay ? environment.accountVapidKeys?.() ?? null : null;
+      return shared?.publicKey ?? state.vapidKeys.publicKey;
     },
     getVapidKeys() {
       saveState();
@@ -320,8 +348,8 @@ function getNotifier(): Promise<WebPushNotifier> {
   return globalThis.__piWebPushNotifier;
 }
 
-export function getVapidPublicKey(): Promise<string> {
-  return getNotifier().then((notifier) => notifier.getVapidPublicKey());
+export function getVapidPublicKey(viaRelay = false): Promise<string> {
+  return getNotifier().then((notifier) => notifier.getVapidPublicKey(viaRelay));
 }
 
 /** This computer's own Web Push key pair, to share with the computers of its device account. */

@@ -19,6 +19,13 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return outputArray;
 }
 
+/** Whether a subscription was made with this server key; a browser that does not say is taken at its word. */
+function sameServerKey(current: ArrayBuffer | null, expected: Uint8Array): boolean {
+  if (!current) return true;
+  const bytes = new Uint8Array(current);
+  return bytes.length === expected.length && bytes.every((byte, index) => byte === expected[index]);
+}
+
 export function isPushSupported(): boolean {
   return typeof window !== "undefined"
     && "serviceWorker" in navigator
@@ -39,6 +46,12 @@ export async function setupPushSubscription(locale: string): Promise<boolean> {
 
       const registration = await navigator.serviceWorker.ready;
       let subscription = await registration.pushManager.getSubscription();
+      // A subscription made with another key cannot be pushed to by this server: through
+      // the relay, the computer joined a device account (or the phone switched to one outside it).
+      if (subscription && !sameServerKey(subscription.options.applicationServerKey, urlBase64ToUint8Array(publicKey))) {
+        await subscription.unsubscribe();
+        subscription = null;
+      }
       if (!subscription) {
         subscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,

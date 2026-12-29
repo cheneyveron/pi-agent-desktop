@@ -93,3 +93,12 @@ export async function relayAccountSnapshot(local: boolean): Promise<AccountSnaps
     requests: [],
   };
 }
+
+/** The Web Push key pair the computers of this device account share; null on a computer on its own. */
+export function accountVapidKeys(): { publicKey: string; privateKey: string } | null {
+  try {
+    return readAccountState(relayFilesDir())?.secrets.vapid ?? null;
+  } catch {
+    return null;
+  }
+}

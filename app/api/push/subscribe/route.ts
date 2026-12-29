@@ -1,6 +1,6 @@
 import { tailscaleLoginOf } from "@/lib/remote-access";
 import { readRelayMark } from "@/lib/relay/mark";
-import { addSubscription, type PushSubscriptionRecord } from "@/lib/web-push";
+import { addSubscription, getVapidPublicKey, type PushSubscriptionRecord } from "@/lib/web-push";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +44,8 @@ export async function POST(req: Request): Promise<Response> {
     keys: body.subscription.keys,
     locale,
     ...(login ? { login } : {}),
-    ...(relayDevice ? { relayDevice } : {}),
+    // The key this phone was just given (GET /api/push/config): the account's, or this computer's.
+    ...(relayDevice ? { relayDevice, vapid: await getVapidPublicKey(true) } : {}),
   });
   return Response.json({ ok: true });
 }
