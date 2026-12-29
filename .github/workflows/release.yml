@@ -182,39 +182,37 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.9.8
+            ## Pi Agent Desktop 0.9.9
 
             ### New
 
-            - **Device groups.** Put your computers in one group through the relay (Settings › General › Remote relay). A new computer joins with a join token and one confirmation on a computer already in the group. The relay keeps the list and can remove a device at once, but it cannot add one.
-            - **Switch computers.** With two or more computers in a group, the first row of the sidebar names the computer you are looking at. Click it to open another computer and manage its sessions, without a direct connection between the two. The app opens the same computer again at the next launch.
-            - **One pairing for every computer.** A phone paired with any computer of the group reaches the others from the menu of the phone page.
-            - **Servers can join.** A server without a window (Docker) joins a group with `PI_RELAY_JOIN_TOKEN` and the same confirmation.
+            - **One sidebar for every computer.** The sidebar lists the projects and sessions of all computers in your device group. A project on another computer shows that computer's name; this computer's projects show none. Open a session there and the window switches to that computer at that session, keeping its place and size on screen. The phone page lists them the same way.
+            - **One set of models.** A computer can use another computer's sign-ins, API keys, custom models and default model (Settings › General › Remote relay › Models). Sign in and change models on that computer only. Subscription sign-ins stay on the computer that holds them, which has to be online for those models; API keys keep working while it is away.
 
-            ### Improved
+            ### Changed
 
-            - **Notifications from every computer.** The computers of a group share one notification key, so a phone gets notifications from each computer it has opened once.
+            - **Servers are reached through the device group.** Connecting to a server by its address (the "Backend connection" setting and its window) is removed. The switch menu lists this computer and the computers of the group. A server joins the group with `PI_RELAY_JOIN_TOKEN`.
+            - If the built-in server cannot start, the app now shows the error and quits instead of offering a remote address.
 
-            Device groups need a relay and a phone page updated to this version. A relay from 0.9.7 keeps working for a single computer.
+            Every computer of the group needs this version for the shared sidebar and models, and the phone page has to be updated to it. The relay itself is unchanged since 0.9.8.
 
             Bundled components: pi 1.11.0, pi-web 0.15.0 with selected upstream fixes through 0.25.0.
 
             ---
 
-            ## Pi Agent Desktop 0.9.8
+            ## Pi Agent Desktop 0.9.9
 
             ### 新增
 
-            - **设备组。** 通过中继把你的电脑放进同一个组（设置 › 常规 › 远程中继）。新电脑用加入令牌申请，再在组里已有的一台电脑上确认一次。中继保存这份列表，可以立刻移除设备，但不能添加设备。
-            - **切换电脑。** 组里有两台以上电脑时，侧栏第一行显示当前电脑的名称。点它可以打开另一台电脑并管理它的会话，两台电脑之间不需要能直连。应用下次启动时会重新打开上次的那台电脑。
-            - **配对一次，管理全部。** 手机和组里任意一台电脑配对后，可以在手机页面的菜单里切换到其他电脑。
-            - **服务器也能加入。** 没有窗口的服务器（Docker）用 `PI_RELAY_JOIN_TOKEN` 入组，同样需要确认一次。
+            - **所有电脑共用一个侧栏。** 侧栏会列出设备组里所有电脑的项目和会话。其他电脑上的项目名旁边带电脑名，本机的不带。点开其他电脑上的会话，窗口会切到那台电脑并直接打开该会话，位置和大小保持不变。手机页面也是同样的列表。
+            - **共用一套模型。** 一台电脑可以改用另一台电脑的登录、API key、自定义模型和默认模型（设置 › 常规 › 远程中继 › 模型）。之后登录和模型只在那台电脑上修改。订阅登录留在持有它的电脑上，使用这些模型时那台电脑需要在线；API key 在它离线时仍然可用。
 
-            ### 改进
+            ### 变更
 
-            - **每台电脑的通知。** 同组的电脑共用一把通知密钥，手机在某台电脑上打开过一次，就能收到它的通知。
+            - **服务器通过设备组访问。** 按地址连接服务器的功能（“后端连接”设置及其窗口）已移除。切换菜单只列出本机和组里的电脑；服务器用 `PI_RELAY_JOIN_TOKEN` 入组。
+            - 内置服务无法启动时，应用现在显示错误后退出，不再提供填写远端地址的入口。
 
-            设备组需要把中继和手机页面更新到这一版。0.9.7 的中继对单台电脑仍然可用。
+            共用侧栏和模型需要组里每台电脑都升级到这一版，手机页面也要更新。中继本身自 0.9.8 起没有变化。
 
             内置组件版本：pi 1.11.0、pi-web 0.15.0（含上游至 0.25.0 的部分修复）。
           releaseDraft: true

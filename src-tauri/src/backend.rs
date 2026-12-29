@@ -24,7 +24,7 @@ const OPEN_URL: &str = "https://pi-desktop.invalid/open-computer";
 /// lists them (lib/computer-host.ts). The window for another computer also
 /// names the computer the person sits at.
 pub const HOST_SCRIPT: &str =
-    "Object.defineProperty(window, '__PI_COMPUTER_HOST__', { value: Object.freeze({}) });";
+    "try { Object.defineProperty(window, '__PI_COMPUTER_HOST__', { value: Object.freeze({}) }); } catch (e) {}";
 /// The menu entry for this computer's own window.
 const LOCAL_ITEM: &str = "backend-select:";
 
@@ -675,7 +675,7 @@ fn build_remote_window_with(
     // Its id is letters, digits, `-` and `_` (`is_peer_id`), so it needs no escaping.
     let host_script = match viewer.filter(|id| is_peer_id(id)) {
         Some(id) => format!(
-            "Object.defineProperty(window, '__PI_COMPUTER_HOST__', {{ value: Object.freeze({{ viewer: '{id}' }}) }});"
+            "try {{ Object.defineProperty(window, '__PI_COMPUTER_HOST__', {{ value: Object.freeze({{ viewer: '{id}' }}) }}); }} catch (e) {{}}"
         ),
         None => HOST_SCRIPT.to_string(),
     };
