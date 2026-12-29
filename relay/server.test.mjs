@@ -70,7 +70,7 @@ test("a new desktop registers only with the admin token, then reconnects without
   assert.equal(wrong.closed, 4401);
 
   const first = await connectAgent(url, keys);
-  assert.deepEqual(first.ready, { t: "ready", agentId: keys.id });
+  assert.deepEqual(first.ready, { t: "ready", agentId: keys.id, accountExists: false, account: null });
   first.ws.close();
   await waitFor(first.ws, "close");
 
