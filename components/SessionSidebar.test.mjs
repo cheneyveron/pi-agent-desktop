@@ -204,7 +204,8 @@ test("Projects section hydrates safely, folds archive, and still works when stor
   assert.match(source, /const projectsSectionFolded = !trimmedSessionQuery && projectsSectionCollapsed/);
   assert.match(source, /aria-expanded=\{!projectsSectionFolded\}/);
   assert.match(source, /writeProjectsSectionCollapsed\(!projectsSectionCollapsed\)/);
-  assert.match(source, /sidebar-project-tree-count">\(\{activeProjects\.length\}\)/);
+  // With the projects of the other computers of the device group, where a window can show them.
+  assert.match(source, /sidebar-project-tree-count">\(\{activeProjects\.length \+ \(peerComputers\.host \? peerComputers\.projectCount : 0\)\}\)/);
   assert.match(source, /!projectsSectionFolded && archivedProjects\.length > 0 &&/);
   assert.match(source, /onToggle=\{\(\) => setArchiveExpanded\(!archiveExpanded\)\}/);
 });

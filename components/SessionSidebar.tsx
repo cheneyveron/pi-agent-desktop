@@ -2480,7 +2480,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           >
             <span className="sidebar-project-tree-title">{t("sidebar.projects")}</span>
             {/* Count active project groups, not sessions or archived projects. */}
-            <span className="sidebar-project-tree-count">({activeProjects.length})</span>
+            <span className="sidebar-project-tree-count">({activeProjects.length + (peerComputers.host ? peerComputers.projectCount : 0)})</span>
           </button>
           <div className="sidebar-project-tree-tools">
             <button

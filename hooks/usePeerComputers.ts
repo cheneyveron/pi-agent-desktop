@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { detectComputerHost, type ComputerHost } from "@/lib/computer-host";
-import { arrangeComputers, type ComputerEntry } from "@/lib/peer-projects";
+import { arrangeComputers, peerProjectRows, type ComputerEntry } from "@/lib/peer-projects";
 import { normalizeSessionUiState, type SessionUiState } from "@/lib/session-ui-state-shared";
 import type { SessionInfo } from "@/lib/types";
 
@@ -22,9 +22,11 @@ export interface PeerComputers {
   after: PeerComputer[];
   /** This computer's name, when its own projects need one (seen from another computer or a phone). */
   selfLabel: string | null;
+  /** How many projects the other computers add to the list, for the section's count. */
+  projectCount: number;
 }
 
-const NONE: PeerComputers = { host: null, before: [], after: [], selfLabel: null };
+const NONE: PeerComputers = { host: null, before: [], after: [], selfLabel: null, projectCount: 0 };
 const ACCOUNT_REFRESH_MS = 30_000;
 const RETRY_MS = 5_000;
 const COMPUTER_ID = /^[A-Za-z0-9_-]{16,64}$/;
@@ -209,10 +211,17 @@ export function usePeerComputers(): PeerComputers {
       const feed = feeds.get(entry.id);
       return { ...entry, sessions: feed?.sessions ?? null, running: feed?.running ?? new Set(), ui: feed?.ui ?? null };
     };
+    const before = arranged.before.map(withFeed);
+    const after = arranged.after.map(withFeed);
+    const projectCount = [...before, ...after].reduce(
+      (count, computer) => count + (computer.sessions ? peerProjectRows(computer.sessions, computer.ui, computer.running).filter((row) => row.kind === "project").length : 0),
+      0,
+    );
     return {
       host,
-      before: arranged.before.map(withFeed),
-      after: arranged.after.map(withFeed),
+      before,
+      after,
+      projectCount,
       selfLabel: arranged.labelSelf ? account.desktops.find((entry) => entry.id === account.self)?.name ?? null : null,
     };
   }, [host, account, feeds]);

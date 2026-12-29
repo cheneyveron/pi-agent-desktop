@@ -361,6 +361,8 @@ try {
       await ownProject.waitFor({ timeout: 30_000 });
       assert.equal(await ownProject.locator(".sidebar-project-tree-computer").count(), 0, "this computer's own projects are not named");
       assert.ok((await ownProject.boundingBox()).y < (await miniProject.boundingBox()).y);
+      // The section counts what it lists: this computer's project and the other one's.
+      await waitFor(async () => (await view.locator(".sidebar-project-tree-title + .sidebar-project-tree-count").first().innerText()).trim() === "(2)", "the Projects count to include the other computer");
       await view.screenshot({ path: join(out, `${engine}-desktop-merged.png`) });
       await miniProject.getByText("Mini first task").click();
       // The row's + shows on hover, like on this computer's own projects.
