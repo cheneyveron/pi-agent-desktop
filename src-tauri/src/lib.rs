@@ -1707,6 +1707,8 @@ pub fn run() {
                             build_window(app.handle(), url)?;
                             // Safety net: whatever the page does, the hidden window appears.
                             schedule_reveal_deadline(app.handle());
+                            // The computer of the device group shown last, if any.
+                            backend::reopen_peer(app.handle());
                         }
                         Err(error) => {
                             eprintln!("Local backend failed to start: {error}");

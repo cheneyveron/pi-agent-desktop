@@ -1,3 +1,4 @@
+use crate::logging::desktop_log;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -29,9 +30,8 @@ pub struct Peer {
     online: bool,
 }
 
-/// The computer of the device group the remote window is showing, if any. Unlike
-/// a saved backend this is not kept across launches: the app always starts on
-/// this computer, whose server carries the connection to the others.
+/// The computer of the device group the remote window is showing, if any. This
+/// computer's own server keeps running behind it: it carries the connection.
 static ACTIVE_PEER: Mutex<Option<String>> = Mutex::new(None);
 /// The origin the remote window may navigate within; it changes when the window
 /// is pointed at another computer of the group.
@@ -188,6 +188,10 @@ fn fetch_peers() -> Vec<Peer> {
 pub struct BackendConfig {
     active: String,
     remotes: Vec<Remote>,
+    /// The computer of the device group the window showed last, reopened at the
+    /// next launch. Only meaningful while `active` is empty (the local server).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -292,9 +296,12 @@ fn write_config(dir: &Path, config: &BackendConfig) -> Result<(), String> {
 fn load_config(dir: &Path) -> Result<BackendConfig, String> {
     match fs::read(dir.join("backends.json")) {
         Ok(bytes) => {
-            let config: BackendConfig = serde_json::from_slice(&bytes)
+            let mut config: BackendConfig = serde_json::from_slice(&bytes)
                 .map_err(|_| "Saved backend configuration is invalid")?;
             config.validate()?;
+            if config.peer.as_deref().is_some_and(|id| !is_peer_id(id)) {
+                config.peer = None;
+            }
             Ok(config)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -400,6 +407,7 @@ fn select_backend(app: &AppHandle, url: &str) -> Result<(), String> {
         return Ok(());
     }
     config.select(url)?;
+    config.peer = None;
     write_config(&dir, &config)?;
     app.request_restart();
     Ok(())
@@ -411,15 +419,42 @@ pub fn activate_backend(app: AppHandle, window: WebviewWindow, url: String) -> R
     select_backend(&app, &url)
 }
 
+/// Keep (or forget) which computer of the group the window shows, for the next launch.
+fn remember_peer(app: &AppHandle, id: Option<&str>) {
+    let Ok(dir) = config_dir(app) else { return };
+    let Ok(mut config) = load_config(&dir) else {
+        return;
+    };
+    if config.peer.as_deref() == id {
+        return;
+    }
+    config.peer = id.map(str::to_string);
+    let _ = write_config(&dir, &config);
+}
+
 /// Back to this computer's own window; the server kept running all along.
 fn show_local(app: &AppHandle) {
     if let Ok(mut slot) = ACTIVE_PEER.lock() {
         *slot = None;
     }
+    remember_peer(app, None);
     if let Some(window) = app.get_webview_window(REMOTE_WINDOW) {
         let _ = window.destroy();
     }
+    desktop_log(app, "backend: showing this computer");
     crate::shell::show_main_window(app);
+}
+
+/// At launch: show the computer of the device group the window showed last.
+/// A launch at login stays hidden, as the local window does.
+pub fn reopen_peer(app: &AppHandle) {
+    let Ok(dir) = config_dir(app) else { return };
+    let Ok(config) = load_config(&dir) else {
+        return;
+    };
+    if let Some(id) = config.peer.filter(|_| config.active.is_empty()) {
+        open_peer(app, &id, true);
+    }
 }
 
 fn report_peer_failure(app: &AppHandle, error: &str) {
@@ -436,18 +471,23 @@ fn report_peer_failure(app: &AppHandle, error: &str) {
 /// Show another computer of the device group in the remote window. The local
 /// server opens a port on 127.0.0.1 that reaches it through the encrypted relay;
 /// nothing restarts, and this computer's own sessions keep running.
-fn open_peer(app: &AppHandle, id: &str) {
+///
+/// `at_launch`: reopening what was shown last. A failure then stays on this
+/// computer without a dialog, and a computer that left the group is forgotten.
+fn open_peer(app: &AppHandle, id: &str, at_launch: bool) {
     if !is_peer_id(id) {
         return;
     }
     let handle = app.clone();
     let id = id.to_string();
     std::thread::spawn(move || {
+        let mut gone = false;
         let opened = crate::shell::local_server_url()
             .ok_or_else(|| "This computer's own backend is not running.".to_string())
             .and_then(|base| local_request(&base, "POST", &format!("/api/relay/peers/{id}")))
             .and_then(|(status, body)| {
                 if status != 200 {
+                    gone = status == 404;
                     let message = serde_json::from_str::<serde_json::Value>(&body)
                         .ok()
                         .and_then(|value| value["error"].as_str().map(str::to_string))
@@ -458,23 +498,42 @@ fn open_peer(app: &AppHandle, id: &str) {
                     .ok_or_else(|| "The local server sent an unexpected address.".to_string())
             });
         let main = handle.clone();
-        let _ = handle.run_on_main_thread(move || match opened {
-            Ok((url, name)) => {
-                if let Err(error) = show_peer_window(&main, &id, url, &name) {
-                    report_peer_failure(&main, &error.to_string());
+        let _ = handle.run_on_main_thread(move || {
+            let reveal = !(at_launch && crate::shell::launched_at_login());
+            let shown = opened.and_then(|(url, name)| {
+                show_peer_window(&main, &id, url, &name, reveal).map_err(|e| e.to_string())
+            });
+            if let Err(error) = shown {
+                desktop_log(
+                    &main,
+                    &format!("backend: could not show computer {id}: {error}"),
+                );
+                if !at_launch {
+                    report_peer_failure(&main, &error);
+                } else if gone {
+                    remember_peer(&main, None);
                 }
             }
-            Err(error) => report_peer_failure(&main, &error),
         });
     });
 }
 
-fn show_peer_window(app: &AppHandle, id: &str, url: Url, name: &str) -> tauri::Result<()> {
+fn show_peer_window(
+    app: &AppHandle,
+    id: &str,
+    url: Url,
+    name: &str,
+    reveal: bool,
+) -> tauri::Result<()> {
     let title = if name.is_empty() {
         "Pi Agent — Remote".to_string()
     } else {
         format!("Pi Agent — {name}")
     };
+    desktop_log(
+        app,
+        &format!("backend: showing computer {id} of the device group at {url}"),
+    );
     let window = match app.get_webview_window(REMOTE_WINDOW) {
         Some(window) => {
             if let Ok(mut slot) = REMOTE_ORIGIN.lock() {
@@ -483,15 +542,18 @@ fn show_peer_window(app: &AppHandle, id: &str, url: Url, name: &str) -> tauri::R
             window.navigate(url)?;
             window
         }
-        None => build_remote_window(app, url)?,
+        None => build_remote_window_with(app, url, reveal)?,
     };
     window.set_title(&title)?;
     if let Ok(mut slot) = ACTIVE_PEER.lock() {
         *slot = Some(id.to_string());
     }
-    window.show()?;
-    window.unminimize()?;
-    window.set_focus()?;
+    remember_peer(app, Some(id));
+    if reveal {
+        window.show()?;
+        window.unminimize()?;
+        window.set_focus()?;
+    }
     if let Some(local) = app.get_webview_window(crate::shell::WINDOW_LABEL) {
         let _ = local.hide();
     }
@@ -500,7 +562,7 @@ fn show_peer_window(app: &AppHandle, id: &str, url: Url, name: &str) -> tauri::R
 
 pub fn menu_event(app: &AppHandle, id: &str) -> bool {
     if let Some(peer) = id.strip_prefix("backend-peer:") {
-        open_peer(app, peer);
+        open_peer(app, peer, false);
         return true;
     }
     if let Some(url) = id.strip_prefix("backend-select:") {
@@ -613,6 +675,14 @@ pub fn intercept_navigation(app: &AppHandle, label: &str, url: &Url) -> bool {
 }
 
 pub fn build_remote_window(app: &AppHandle, url: Url) -> tauri::Result<WebviewWindow> {
+    build_remote_window_with(app, url, true)
+}
+
+fn build_remote_window_with(
+    app: &AppHandle,
+    url: Url,
+    visible: bool,
+) -> tauri::Result<WebviewWindow> {
     if let Ok(mut slot) = REMOTE_ORIGIN.lock() {
         *slot = Some(url.clone());
     }
@@ -622,6 +692,7 @@ pub fn build_remote_window(app: &AppHandle, url: Url) -> tauri::Result<WebviewWi
         .title("Pi Agent — Remote")
         .inner_size(1440.0, 900.0)
         .min_inner_size(900.0, 600.0)
+        .visible(visible)
         .disable_drag_drop_handler()
         .initialization_script(
             "Object.defineProperty(window, '__PI_REMOTE_BACKEND__', { value: true });",
@@ -652,6 +723,39 @@ pub fn build_remote_window(app: &AppHandle, url: Url) -> tauri::Result<WebviewWi
 #[cfg(test)]
 mod tests {
     use super::parse_url;
+
+    #[test]
+    fn the_computer_shown_last_is_kept_with_the_saved_backends() {
+        let dir = std::env::temp_dir().join(format!(
+            "pi-backends-peer-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file written before the field existed still loads.
+        std::fs::write(dir.join("backends.json"), r#"{"active":"","remotes":[]}"#).unwrap();
+        let mut config = super::load_config(&dir).unwrap();
+        assert_eq!(config.peer, None);
+        config.peer = Some("b".repeat(22));
+        super::write_config(&dir, &config).unwrap();
+        assert_eq!(super::load_config(&dir).unwrap().peer, Some("b".repeat(22)));
+        // Anything that is not a computer id is dropped rather than failing the whole file.
+        std::fs::write(
+            dir.join("backends.json"),
+            r#"{"active":"","remotes":[],"peer":"../x"}"#,
+        )
+        .unwrap();
+        assert_eq!(super::load_config(&dir).unwrap().peer, None);
+        config.peer = None;
+        super::write_config(&dir, &config).unwrap();
+        assert!(!std::fs::read_to_string(dir.join("backends.json"))
+            .unwrap()
+            .contains("peer"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn lists_the_other_computers_of_the_device_group() {

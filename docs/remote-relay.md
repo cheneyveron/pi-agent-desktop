@@ -251,8 +251,10 @@ In the desktop app the backend menu (Settings › Desktop › Switch backend, or
 computer's name at the top of the sidebar once the group has two computers) lists this
 computer, the others of the group and saved servers. Choosing a computer of the group
 swaps windows without a restart; saved servers still replace the backend and restart.
-Which computer was shown is not kept across launches: the app starts on its own
-computer, whose server carries the connection.
+The computer shown last is remembered (`peer` in the app's `backends.json`) and shown
+again at the next launch; this computer's own server still starts first, since it
+carries the connection. A remembered computer that has left the group is forgotten, and
+the app opens on its own computer.
 
 A server without a window (Docker) joins with `PI_RELAY_JOIN_TOKEN` (and optionally
 `PI_RELAY_COMPUTER_NAME`), read at startup and removed from the environment; it asks
@@ -264,7 +266,10 @@ that lies), `lib/relay/peer-proxy.test.mjs` (two computers through a real relay)
 `e2e/relay-account.mjs` (three Pi servers, Chromium and WebKit: the phone switching, a
 desktop window on another computer, a server joining from its environment). The native
 menu and window swap in `src-tauri/src/backend.rs` have unit tests for what they parse;
-the clicks themselves are checked by hand.
+reopening the remembered computer at launch was run with the real app against two Pi
+servers (2026-12-29: the remote window loaded the other computer, and an id that is not
+on the list fell back to the local window and was forgotten). Choosing from the menu and
+going back to Local are checked by hand.
 
 ## Spike results (2026-11-02)
 
