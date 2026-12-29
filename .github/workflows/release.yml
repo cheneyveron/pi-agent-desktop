@@ -182,49 +182,39 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.9.7
+            ## Pi Agent Desktop 0.9.8
 
             ### New
 
-            - **Documents in chats.** Attach PDF, Excel (.xlsx) and Word (.docx) files to a chat, and Pi reads their text. Scanned pages without text are not supported.
-            - **Folders in chats.** Add folders to a chat for Pi to read. It cannot change anything in them.
-            - **Clearer failures.** When a reply fails, a card explains why and offers Retry, Continue or Model settings. Without a connected model, a banner takes you straight to setup.
+            - **Device groups.** Put your computers in one group through the relay (Settings › General › Remote relay). A new computer joins with a join token and one confirmation on a computer already in the group. The relay keeps the list and can remove a device at once, but it cannot add one.
+            - **Switch computers.** With two or more computers in a group, the first row of the sidebar names the computer you are looking at. Click it to open another computer and manage its sessions, without a direct connection between the two. The app opens the same computer again at the next launch.
+            - **One pairing for every computer.** A phone paired with any computer of the group reaches the others from the menu of the phone page.
+            - **Servers can join.** A server without a window (Docker) joins a group with `PI_RELAY_JOIN_TOKEN` and the same confirmation.
 
             ### Improved
 
-            - **Responsive copy buttons.** Copy buttons and window controls no longer stall right after the app starts.
-            - **Full history works.** Opening a session's full history shows the page again instead of an error.
-            - **Tighter access.** Opening a subfolder as a project no longer gives file access to the whole repository around it.
-            - **Intact Mac signature.** The app no longer changes its own files while running, which invalidated its macOS signature.
-            - **Easier to follow.** The app starts in your system language, right-clicking a session opens its menu, tool presets say what they allow, and projects whose folder is gone are greyed out.
-            - **Better search.** Session search now covers messages with images and more than 500 sessions.
-            - **Chinese punctuation.** The terminal accepts punctuation typed with a Chinese input method. Screen readers no longer receive the terminal's output.
-            - **Simpler start page.** The greeting above the input box on new sessions is gone.
-            - **Main session removed.** This build no longer has the main session: its page, sidebar row, Settings tab and background service are gone.
+            - **Notifications from every computer.** The computers of a group share one notification key, so a phone gets notifications from each computer it has opened once.
+
+            Device groups need a relay and a phone page updated to this version. A relay from 0.9.7 keeps working for a single computer.
 
             Bundled components: pi 1.11.0, pi-web 0.15.0 with selected upstream fixes through 0.25.0.
 
             ---
 
-            ## Pi Agent Desktop 0.9.7
+            ## Pi Agent Desktop 0.9.8
 
             ### 新增
 
-            - **对话读文档。** 对话里可以附上 PDF、Excel（.xlsx）和 Word（.docx）文件，Pi 会读取其中的文字。没有文字的扫描件暂不支持。
-            - **对话读文件夹。** 可以为对话添加文件夹供 Pi 读取，Pi 不能修改里面的内容。
-            - **失败有说明。** 回复失败时会用卡片说明原因，并提供重试、继续或打开模型设置。没有连接模型时，横幅会直接带你去设置。
+            - **设备组。** 通过中继把你的电脑放进同一个组（设置 › 常规 › 远程中继）。新电脑用加入令牌申请，再在组里已有的一台电脑上确认一次。中继保存这份列表，可以立刻移除设备，但不能添加设备。
+            - **切换电脑。** 组里有两台以上电脑时，侧栏第一行显示当前电脑的名称。点它可以打开另一台电脑并管理它的会话，两台电脑之间不需要能直连。应用下次启动时会重新打开上次的那台电脑。
+            - **配对一次，管理全部。** 手机和组里任意一台电脑配对后，可以在手机页面的菜单里切换到其他电脑。
+            - **服务器也能加入。** 没有窗口的服务器（Docker）用 `PI_RELAY_JOIN_TOKEN` 入组，同样需要确认一次。
 
             ### 改进
 
-            - **复制不卡顿。** 应用刚启动时，复制按钮和窗口按钮不再长时间没有反应。
-            - **完整历史恢复。** 打开会话的完整历史时，不再显示报错，页面恢复正常。
-            - **访问更严格。** 把子文件夹作为项目打开后，不再能访问外层整个仓库的文件。
-            - **签名保持有效。** 应用运行时不再改动自身文件，macOS 签名不会因此失效。
-            - **操作更清楚。** 首次启动跟随系统语言，右键会话会打开菜单，工具预设会说明允许做什么，文件夹已不存在的项目会变灰。
-            - **搜索更全。** 会话搜索现在包括带图片的消息，会话超过 500 个时也能搜全。
-            - **中文标点。** 终端里可以用中文输入法输入标点。屏幕阅读器将不再读出终端内容。
-            - **起始页更简洁。** 新会话输入框上方的问候语已去掉。
-            - **主会话已移除。** 这一版不再包含主会话：页面、侧栏入口、设置页和后台服务都已去掉。
+            - **每台电脑的通知。** 同组的电脑共用一把通知密钥，手机在某台电脑上打开过一次，就能收到它的通知。
+
+            设备组需要把中继和手机页面更新到这一版。0.9.7 的中继对单台电脑仍然可用。
 
             内置组件版本：pi 1.11.0、pi-web 0.15.0（含上游至 0.25.0 的部分修复）。
           releaseDraft: true
