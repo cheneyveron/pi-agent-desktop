@@ -507,7 +507,8 @@ fn show_peer_window(
 /// (`peer:<id>`, `local`, `wait:<seconds>`, comma separated) through the same
 /// handler a click reaches, so the window swaps can be checked on a machine
 /// nobody is sitting at. `open:<query>` replays a page's request for a session
-/// of a computer (`id=…&path=…`, percent-encoded as in `OPEN_URL`).
+/// of a computer (`id=…&path=…`, percent-encoded as in `OPEN_URL`);
+/// `frame:<x>x<y>x<width>x<height>` places the window that is showing.
 #[cfg(debug_assertions)]
 pub fn replay_debug_script(app: &AppHandle) {
     let Ok(script) = std::env::var("PI_DESKTOP_BACKEND_SCRIPT") else {
@@ -518,6 +519,28 @@ pub fn replay_debug_script(app: &AppHandle) {
         for step in script.split(',').map(str::trim) {
             if let Some(seconds) = step.strip_prefix("wait:") {
                 std::thread::sleep(Duration::from_secs(seconds.parse().unwrap_or(1)));
+                continue;
+            }
+            // `frame:<x>x<y>x<width>x<height>` moves the window on screen, in physical pixels.
+            if let Some(frame) = step.strip_prefix("frame:") {
+                let parts: Vec<i32> = frame.split('x').filter_map(|n| n.parse().ok()).collect();
+                if let [x, y, width, height] = parts[..] {
+                    let main = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        let shown = if showing_peer() {
+                            REMOTE_WINDOW
+                        } else {
+                            crate::shell::WINDOW_LABEL
+                        };
+                        if let Some(window) = main.get_webview_window(shown) {
+                            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+                            let _ = window.set_size(PhysicalSize::new(
+                                width.max(1) as u32,
+                                height.max(1) as u32,
+                            ));
+                        }
+                    });
+                }
                 continue;
             }
             if let Some(query) = step.strip_prefix("open:") {

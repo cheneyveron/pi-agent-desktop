@@ -360,6 +360,12 @@ other computer away), `lib/relay/peer-forward.test.mjs`, `lib/peer-projects.test
 `lib/computer-host.test.mjs` and `e2e/relay-account.mjs` (the merged sidebar in a
 desktop window, in the window for another computer and on a phone; one computer
 following the other's models and going back).
+The window swap was run with the real app (debug build, 2026-12-29) against three Pi
+servers and a relay, replaying a page's requests with `PI_DESKTOP_BACKEND_SCRIPT`
+(`open:id=…&path=…`, `frame:<x>x<y>x<width>x<height>`): a session of another computer,
+back to this computer's session, a third computer, a folder of the second, and back.
+At every step one window was on screen, at the frame the previous one had. What the
+page shows after the swap is covered by the browser run above, not by this one.
 
 ## Spike results (2026-11-02)
 
