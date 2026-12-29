@@ -41,10 +41,13 @@ async function writeGlobalModelSettings(agentDir: string, settings: ModelSetting
   const manager = SettingsManager.create(agentDir, agentDir);
   const loadError = manager.drainErrors().find((entry) => entry.scope === "global");
   if (loadError) throw loadError.error;
-  if (settings.defaultProvider && settings.defaultModel) manager.setDefaultModelAndProvider(settings.defaultProvider, settings.defaultModel);
-  if (settings.defaultThinkingLevel) {
-    manager.setDefaultThinkingLevel(settings.defaultThinkingLevel as Parameters<SettingsManager["setDefaultThinkingLevel"]>[0]);
-  }
+  // All four keys, every time: a key the other computer does not set (or this one
+  // did not, when going back) must leave the file, or the last value would stay.
+  // The setters store what they are given, and an undefined field is dropped when
+  // the file is written.
+  manager.setDefaultProvider(settings.defaultProvider as string);
+  manager.setDefaultModel(settings.defaultModel as string);
+  manager.setDefaultThinkingLevel(settings.defaultThinkingLevel as Parameters<SettingsManager["setDefaultThinkingLevel"]>[0]);
   manager.setEnabledModels(settings.enabledModels);
   await manager.flush();
   const errors = manager.drainErrors();
