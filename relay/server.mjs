@@ -419,6 +419,8 @@ export function createRelay(options) {
     }
     for (const id of before) {
       if (after.has(id)) continue;
+      // A computer that left of its own accord stays a desktop this relay knows, on its own.
+      if (id === sender) continue;
       agents.delete(id);
       online.get(id)?.socket.close(AGENT_CLOSE.removed, "removed from the account");
       log(`agent ${id} removed from the account`);

@@ -580,6 +580,8 @@ export interface AccountState {
   version: number;
   envelope: AccountEnvelope;
   secrets: AccountSecrets;
+  /** Phones this computer paired before it joined still have to go onto the list. */
+  mergeLocal?: boolean;
 }
 
 /** relay-join.json (0600): a join this computer asked for and is waiting on. */

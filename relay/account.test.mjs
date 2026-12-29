@@ -69,7 +69,8 @@ async function connect(url, who, hello = {}) {
   const ask = async (t, fields) => {
     const mine = ++id;
     ws.send(JSON.stringify({ t, id: mine, ...fields }));
-    const { id: _, ...reply } = await until((m) => m.id === mine);
+    const reply = await until((m) => m.id === mine);
+    delete reply.id;
     return reply;
   };
   const closedEvent = new Promise((resolve) => ws.once("close", (code, reason) => resolve({ closed: code, reason: String(reason) })));
@@ -216,8 +217,7 @@ test("a computer taken off the list is disconnected at once and cannot come back
 
   const after = removeDesktop({ doc: two.doc, chain: [], secrets: first.secrets, by: a.id, remove: b.id });
   // The key change has to come with its link, signed by the old key.
-  const { link: _, ...withoutLink } = { ...after.envelope, link: after.envelope.chain.at(-1) };
-  assert.match((await socket.ask("account.put", { envelope: withoutLink })).error, /signed by the one before/);
+  assert.match((await socket.ask("account.put", { envelope: after.envelope })).error, /signed by the one before/);
   assert.equal((await socket.ask("account.put", { envelope: { ...after.envelope, link: after.envelope.chain.at(-1) } })).ok, true);
 
   assert.equal((await member.closedEvent).closed, AGENT_CLOSE.removed);
