@@ -1,6 +1,6 @@
 # Web server image published to ghcr.io/cheneyveron/pi-agent-desktop by
-# .github/workflows/docker-image.yml. It runs the browser/remote-backend server
-# only; the Tauri desktop shell is built by the signed release workflow.
+# .github/workflows/docker-image.yml. It runs the Web server (for browsers, or as
+# a computer of a device group) only; the Tauri desktop shell is built by the signed release workflow.
 FROM node:22-bookworm-slim
 
 RUN apt-get update \

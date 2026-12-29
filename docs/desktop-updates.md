@@ -116,7 +116,7 @@ The workflow uses Developer ID signing and notarization on macOS (see above), Ta
 
 ## Remote server self-update (Docker)
 
-A server that runs the Web UI for browsers, or for the desktop app's custom backend URL, has no Tauri updater. When it runs in Docker with the updater sidecar, Settings › Version & Updates shows the same **Upgrade** button for it; any other server still reports "managed by your administrator". The button replaces the container with the newer **image**; nothing is built on the server.
+A server that runs the Web UI for browsers, or as a computer of a device group, has no Tauri updater. When it runs in Docker with the updater sidecar, Settings › Version & Updates shows the same **Upgrade** button for it; any other server still reports "managed by your administrator". The button replaces the container with the newer **image**; nothing is built on the server.
 
 ```
 Settings ─POST /api/updates/install─▶ web ──request file──▶ updater sidecar ──▶ docker compose pull / up -d web

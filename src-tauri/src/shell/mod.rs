@@ -114,8 +114,6 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.set_focus();
         #[cfg(target_os = "macos")]
         window_appkit::refresh_traffic_lights(&window);
-    } else {
-        let _ = crate::backend::show_settings(app);
     }
 }
 

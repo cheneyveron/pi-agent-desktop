@@ -131,8 +131,8 @@ to copy its link rather than use the one-phone ticket there.
 
 Several computers of one person share an **account** on the relay: a list of the
 computers and of the paired phones. A phone paired with any computer reaches all of
-them, and the shell's menu switches between them. Phase 1 covers the phone; the
-desktop's "switch backend" menu still takes addresses it can reach directly (phase 2).
+them, and the shell's menu switches between them. The desktop app does the same from
+the computer's name at the top of the sidebar (see "Computer to computer" below).
 
 The relay stores and hands out the list, shows who is online, and cuts off whatever is
 taken off it. It cannot add to it. A phone has owner-level access and the relay is a
@@ -247,10 +247,11 @@ window ──http──> 127.0.0.1:<port> (this computer's Pi server)
   sessions (`dropStalePeers()`), and its port on them answers "no longer in this device
   group". An offline computer gets a page that retries.
 
-In the desktop app the backend menu (Settings › Desktop › Switch backend, or the
-computer's name at the top of the sidebar once the group has two computers) lists this
-computer, the others of the group and saved servers. Choosing a computer of the group
-swaps windows without a restart; saved servers still replace the backend and restart.
+In the desktop app the computer's name at the top of the sidebar (shown once the group
+has two computers) opens a menu of this computer and the others of the group. Choosing
+one swaps windows without a restart. A computer on its own has no menu. The app no
+longer connects to a server by its address (the saved "backends" of 0.9.8 and earlier):
+a server is reached by putting it in the device group.
 The computer shown last is remembered (`peer` in the app's `backends.json`) and shown
 again at the next launch; this computer's own server still starts first, since it
 carries the connection. A remembered computer that has left the group is forgotten, and

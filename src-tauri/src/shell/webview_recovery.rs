@@ -105,7 +105,7 @@ static MAIN_URL: Mutex<Option<Url>> = Mutex::new(None);
 static REBUILDING: AtomicBool = AtomicBool::new(false);
 static WAS_VISIBLE: AtomicBool = AtomicBool::new(false);
 
-/// This app's own server, when it is running (no saved remote backend is selected).
+/// This app's own server, when it is running.
 pub(crate) fn main_url() -> Option<Url> {
     MAIN_URL.lock().ok().and_then(|slot| slot.clone())
 }

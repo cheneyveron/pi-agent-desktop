@@ -23,13 +23,6 @@ pub fn build_macos_app_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         true,
         Some("CmdOrCtrl+M"),
     )?;
-    let backend_settings = MacMenuItem::with_id(
-        app,
-        "settings-backend",
-        "Backend Connection…",
-        true,
-        None::<&str>,
-    )?;
     let about = PredefinedMenuItem::about(app, None, None)?;
     let services = PredefinedMenuItem::services(app, None)?;
     let hide = PredefinedMenuItem::hide(app, None)?;
@@ -67,12 +60,8 @@ pub fn build_macos_app_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::E
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
-    let settings_menu = Submenu::with_items(
-        app,
-        "Settings",
-        true,
-        &[&general_settings, &model_settings, &backend_settings],
-    )?;
+    let settings_menu =
+        Submenu::with_items(app, "Settings", true, &[&general_settings, &model_settings])?;
     let view_menu = Submenu::with_items(
         app,
         "View",

@@ -2,7 +2,7 @@
   if (window.top !== window) return;
   const target = "https://pi-desktop.invalid/backend-switcher";
   const selector = '[data-backend-switcher], .brand';
-  const label = navigator.language.startsWith("zh") ? "切换后端" : "Switch backend";
+  const label = navigator.language.startsWith("zh") ? "切换电脑" : "Switch computer";
   let fallback;
   // Pages that offer the switcher in their own Settings declare it, so they get
   // neither the floating π fallback nor relabelled controls.

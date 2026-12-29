@@ -124,10 +124,10 @@ groups" in Settings).
    Tapping one opens it. Drafts and the last open session are kept per computer; theme
    and language follow the phone.
 
-6. In the desktop app, click the computer's name at the top of the sidebar (or Settings ›
-   Desktop › **Switch backend…**): the menu lists the other computers of the group.
-   Choosing one shows its sessions in this window, through the relay; nothing restarts,
-   and **Local** brings this computer back. The other computer has to be running Pi. The
+6. In the desktop app, click the computer's name at the top of the sidebar: the menu
+   lists this computer and the others of the group. Choosing one shows its sessions in
+   this window, through the relay; nothing restarts, and **This computer** brings this
+   one back. The other computer has to be running Pi. The
    app remembers which computer it showed and opens it again at the next launch.
 
 A server without a window (Docker, a remote host) cannot paste a token. Start it with

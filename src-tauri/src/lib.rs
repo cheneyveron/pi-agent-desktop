@@ -1586,12 +1586,6 @@ pub fn run() {
             if backend::menu_event(app, event.id().as_ref()) {
                 return;
             }
-            if event.id().as_ref() == "settings-backend" {
-                if let Err(error) = backend::show_settings(app) {
-                    eprintln!("Backend settings failed: {error}");
-                }
-                return;
-            }
             // A popup menu's click: hand it to the command waiting on it.
             if event.id().as_ref().starts_with(POPUP_ID_PREFIX) {
                 if let Some(state) = app.try_state::<PopupMenuSelection>() {
@@ -1619,10 +1613,6 @@ pub fn run() {
         .manage(PopupMenuSelection::default())
         .manage(DesktopApiToken(desktop_api_token))
         .invoke_handler(tauri::generate_handler![
-            backend::get_backends,
-            backend::save_backend,
-            backend::remove_backend,
-            backend::activate_backend,
             get_desktop_api_token,
             open_external_url,
             open_path,
@@ -1674,62 +1664,45 @@ pub fn run() {
             // last successful launch (fixes WebKitGTK loading stale hashed
             // Next.js assets after an upgrade).
             reconcile_webview_cache_for_version(app.handle());
-            match backend::read(app.handle()) {
-                Ok(Some(url)) => {
-                    app.manage(DesktopServer::empty());
-                    backend::build_remote_window(app.handle(), url)?;
-                }
-                Ok(None) => {
+            #[cfg(feature = "custom-protocol")]
+            let started =
+                start_packaged_server(app.handle(), &server_api_token, &server_instance_id);
+            #[cfg(not(feature = "custom-protocol"))]
+            let started = start_development_server(app.handle());
+            match started {
+                Ok((url, server)) => {
+                    desktop_log(app.handle(), &format!("server ready at {url}"));
+                    desktop_log(
+                        app.handle(),
+                        &format!(
+                            "startup timing: server ready (+{}ms)",
+                            since_process_start_ms()
+                        ),
+                    );
+                    app.manage(server);
                     #[cfg(feature = "custom-protocol")]
-                    let started =
-                        start_packaged_server(app.handle(), &server_api_token, &server_instance_id);
-                    #[cfg(not(feature = "custom-protocol"))]
-                    let started = start_development_server(app.handle());
-                    match started {
-                        Ok((url, server)) => {
-                            desktop_log(app.handle(), &format!("server ready at {url}"));
-                            desktop_log(
-                                app.handle(),
-                                &format!(
-                                    "startup timing: server ready (+{}ms)",
-                                    since_process_start_ms()
-                                ),
-                            );
-                            app.manage(server);
-                            #[cfg(feature = "custom-protocol")]
-                            if let Some(port) = url.port() {
-                                spawn_server_monitor(
-                                    app.handle().clone(),
-                                    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-                                    server_instance_id.clone(),
-                                );
-                            }
-                            build_window(app.handle(), url)?;
-                            // Safety net: whatever the page does, the hidden window appears.
-                            schedule_reveal_deadline(app.handle());
-                            // The computer of the device group shown last, if any.
-                            backend::reopen_peer(app.handle());
-                            #[cfg(debug_assertions)]
-                            backend::replay_debug_script(app.handle());
-                        }
-                        Err(error) => {
-                            eprintln!("Local backend failed to start: {error}");
-                            // Nobody waits on a sign-in launch: log and exit
-                            // cleanly. A manual launch offers the backend
-                            // settings so a remote backend can be chosen.
-                            if launched_at_login() {
-                                report_startup_failure(app.handle(), &error.to_string());
-                                return Ok(());
-                            }
-                            desktop_log(app.handle(), &format!("startup failed: {error}"));
-                            app.manage(DesktopServer::empty());
-                            backend::show_settings(app.handle())?;
-                        }
+                    if let Some(port) = url.port() {
+                        spawn_server_monitor(
+                            app.handle().clone(),
+                            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+                            server_instance_id.clone(),
+                        );
                     }
+                    build_window(app.handle(), url)?;
+                    // Safety net: whatever the page does, the hidden window appears.
+                    schedule_reveal_deadline(app.handle());
+                    // The computer of the device group shown last, if any.
+                    backend::reopen_peer(app.handle());
+                    #[cfg(debug_assertions)]
+                    backend::replay_debug_script(app.handle());
                 }
-                Err(_) => {
+                Err(error) => {
+                    eprintln!("Local backend failed to start: {error}");
+                    // Nobody waits on a sign-in launch: it logs and exits. A
+                    // manual launch says what went wrong, then exits.
                     app.manage(DesktopServer::empty());
-                    backend::show_settings(app.handle())?;
+                    report_startup_failure(app.handle(), &error.to_string());
+                    return Ok(());
                 }
             }
             if launched_at_login() {

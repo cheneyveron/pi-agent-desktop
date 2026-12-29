@@ -5,7 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { currentComputerName, type Peers } from "./computer-switcher";
 
 // Claimed by the desktop shell (src-tauri/src/backend.rs): it opens the native
-// menu of this computer, the others of its device group and saved servers.
+// menu of this computer and the others of its device group.
 const BACKEND_SWITCHER_URL = "https://pi-desktop.invalid/backend-switcher";
 
 /**

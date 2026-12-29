@@ -72,8 +72,8 @@ export default function RootLayout({
       <head>
         <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
         <meta name="google" content="notranslate" />
-        {/* The desktop backend switcher lives in Settings › General; this tells
-            desktop/backend-logo.js not to add its floating π fallback. */}
+        {/* This page has its own way to the computer switcher (the sidebar's first
+            row); this tells desktop/backend-logo.js not to add its floating π. */}
         <meta name="pi-backend-switcher" content="settings" />
         {/* Optional user stylesheet: <agentDir>/desktop/custom.css served by
             /api/custom-css. Empty when the file is absent; no-store so edits
