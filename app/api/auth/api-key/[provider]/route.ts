@@ -4,6 +4,7 @@ import { invalidateModelsCache } from "@/lib/models-cache";
 import { removeStoredCredentialIfType, storeProviderCredential } from "@/lib/provider-credential-store";
 import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { refreshModelCatalogs } from "@/lib/model-catalog-refresh";
+import { sharedModelsWriteBlock } from "@/lib/shared-models-server";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,8 @@ type Params = { params: Promise<{ provider: string }> };
 
 // llama.cpp takes the router URL and an optional key through its own login.
 export async function POST(req: Request, { params }: Params) {
+  const sharedBlock = sharedModelsWriteBlock();
+  if (sharedBlock) return sharedBlock;
   const { provider } = await params;
   try {
     const { apiKey = "", serverUrl } = await req.json() as { apiKey?: unknown; serverUrl?: unknown };
@@ -62,6 +65,8 @@ export async function POST(req: Request, { params }: Params) {
 
 // DELETE /api/auth/api-key/[provider] — removes stored API key
 export async function DELETE(_req: Request, { params }: Params) {
+  const sharedBlock = sharedModelsWriteBlock();
+  if (sharedBlock) return sharedBlock;
   const { provider } = await params;
   try {
     const removal = await removeStoredCredentialIfType(provider, "api_key");

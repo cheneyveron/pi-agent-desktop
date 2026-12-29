@@ -1,4 +1,5 @@
 import { shareModelCatalogRefresh } from "@/lib/model-catalog-refresh";
+import { sharedModelsWriteBlock } from "@/lib/shared-models-server";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,8 @@ export const dynamic = "force-dynamic";
  * there is no second shape of the model list to keep in agreement.
  */
 export async function POST(req: Request) {
+  const sharedBlock = sharedModelsWriteBlock();
+  if (sharedBlock) return sharedBlock;
   let provider: string | undefined;
   try {
     const body = await req.json() as { provider?: unknown };

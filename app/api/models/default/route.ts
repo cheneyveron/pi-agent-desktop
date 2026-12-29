@@ -15,6 +15,7 @@ import { withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { projectTrustReloadOptions } from "@/lib/project-trust";
 import { llamaCppExtension } from "@/lib/pi-sdk-internals";
+import { sharedModelsWriteBlock } from "@/lib/shared-models-server";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,8 @@ function parseEdit(body: DefaultPreferencesRequest): DefaultPreferencesEdit | nu
  * so it goes through the same allow-list as `/api/models`.
  */
 export async function PUT(req: Request) {
+  const sharedBlock = sharedModelsWriteBlock();
+  if (sharedBlock) return sharedBlock;
   let body: DefaultPreferencesRequest;
   try {
     body = await req.json() as DefaultPreferencesRequest;

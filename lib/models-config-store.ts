@@ -4,6 +4,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { stripJsonComments } from "./jsonc";
 import { invalidateModelsCache } from "./models-cache";
+import { sharedModels } from "./shared-models-server";
 
 const MODEL_COST_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 
@@ -58,8 +59,14 @@ function sanitizeModelsConfig(data: Record<string, unknown>): Record<string, unk
   return { ...data, providers };
 }
 
+/**
+ * The models.json the model runtime reads: this computer's own, or the copy of
+ * another computer's while this one takes its models from there
+ * (lib/shared-models.ts). The copy is only shown; saving is refused meanwhile.
+ */
 export function getModelsConfigPath(): string {
-  return join(getAgentDir(), "models.json");
+  const shared = sharedModels();
+  return shared.state() ? shared.modelsPath : join(getAgentDir(), "models.json");
 }
 
 /** models.json exists but its contents cannot be used, so it must not be replaced. */

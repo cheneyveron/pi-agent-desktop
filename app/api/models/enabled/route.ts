@@ -27,6 +27,7 @@ import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { invalidateModelsCache } from "@/lib/models-cache";
+import { sharedModelsWriteBlock } from "@/lib/shared-models-server";
 
 export const dynamic = "force-dynamic";
 
@@ -180,6 +181,8 @@ function samePatternList(a: string[] | undefined, b: string[] | undefined): bool
 }
 
 export async function PUT(req: Request) {
+  const sharedBlock = sharedModelsWriteBlock();
+  if (sharedBlock) return sharedBlock;
   let body: EnabledModelsRequest;
   try {
     body = await req.json() as EnabledModelsRequest;

@@ -60,6 +60,7 @@ pub fn build_window(app: &tauri::AppHandle, app_url: Url) -> tauri::Result<Webvi
         // Pi Agent already handles browser drag/drop for image attachments.
         .disable_drag_drop_handler()
         .initialization_script(crate::backend::LOGO_SCRIPT)
+        .initialization_script(crate::backend::HOST_SCRIPT)
         .on_navigation(move |url| {
             if crate::backend::intercept_navigation(&navigation_app, WINDOW_LABEL, url) {
                 return false;

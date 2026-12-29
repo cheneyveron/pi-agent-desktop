@@ -306,8 +306,11 @@ function renderDesktops(): void {
   }
 }
 
-/** Open another computer of the account: same phone key, that computer's address and key. */
-async function switchDesktop(target: DesktopEntry): Promise<void> {
+/**
+ * Open another computer of the account: same phone key, that computer's address and key.
+ * `path`: where in its app (`safeAppPath`), when the page asked for a session of it.
+ */
+async function switchDesktop(target: DesktopEntry, path = "/"): Promise<void> {
   if (!stored || target.id === stored.agentId) return;
   $("menu").hidden = true;
   let desktopKey: Uint8Array;
@@ -321,8 +324,26 @@ async function switchDesktop(target: DesktopEntry): Promise<void> {
   ($("app-frame") as HTMLIFrameElement).src = "about:blank";
   tunnel?.close();
   await dbPut({ ...stored, agentId: target.id, desktopKey });
-  location.replace("/__shell/");
+  location.replace(path === "/" ? "/__shell/" : `/__shell/?path=${encodeURIComponent(path)}`);
 }
+
+/**
+ * For the app's page inside the frame (same origin): its sidebar lists the
+ * sessions of every computer of the account, and a row of another computer asks
+ * here to be shown (lib/computer-host.ts). Only computers already on the list
+ * this phone got from a computer it trusts, and only app pages.
+ */
+(window as unknown as { __piShellOpenComputer?: (computerId: unknown, path: unknown) => void }).__piShellOpenComputer = (computerId, path) => {
+  if (typeof computerId !== "string" || !stored) return;
+  const target = desktops.find((desktop) => desktop.id === computerId);
+  if (!target) return;
+  const safe = safeAppPath(path);
+  if (target.id === stored.agentId) {
+    ($("app-frame") as HTMLIFrameElement).src = safe;
+    return;
+  }
+  void switchDesktop(target, safe);
+};
 
 /**
  * Before the app loads: make localStorage hold the state of the computer being

@@ -16,6 +16,8 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const RELAY_MARK_HEADER = "x-pi-relay-mark";
 export const RELAY_DEVICE_HEADER = "x-pi-relay-device";
+/** Set by the connector when the session belongs to another computer of the device account, not to a phone. */
+export const RELAY_PEER_HEADER = "x-pi-relay-peer";
 const SECRET_KEY = Symbol.for("pi-web:relay-mark-secret");
 
 export function relayMarkSecret(): string {
@@ -64,4 +66,17 @@ function cameFromConnector(request: Request): boolean {
 /** Whether the request claims to come through the relay at all (valid or not). */
 export function hasRelayMark(request: Request): boolean {
   return request.headers.has(RELAY_MARK_HEADER) || request.headers.has(RELAY_DEVICE_HEADER);
+}
+
+/**
+ * The computer of this device account a relay request came from, or null (this
+ * computer itself, a phone, or anything not vouched for by the connector). What
+ * only the computers of the account may ask for, such as the shared model
+ * credentials, checks this.
+ */
+export function relayPeerOf(request: Request): string | null {
+  const mark = readRelayMark(request);
+  if (!mark || mark === "forged") return null;
+  const peer = request.headers.get(RELAY_PEER_HEADER);
+  return peer && /^[A-Za-z0-9_-]{16,64}$/.test(peer) ? peer : null;
 }

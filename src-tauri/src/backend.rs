@@ -10,12 +10,21 @@ use std::{
 };
 use tauri::{
     menu::{CheckMenuItem, Menu},
-    AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalSize, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub const REMOTE_WINDOW: &str = "remote-backend";
 pub const LOGO_SCRIPT: &str = include_str!("../../desktop/backend-logo.js");
 const MENU_URL: &str = "https://pi-desktop.invalid/backend-switcher";
+/// A page asks for a session (or folder) of a computer of the device group:
+/// `?id=<computer id | local>&path=</?session=… | /?cwd=… | />` (lib/computer-host.ts).
+const OPEN_URL: &str = "https://pi-desktop.invalid/open-computer";
+/// Tells the page that this window can show another computer, so the sidebar
+/// lists them (lib/computer-host.ts). The window for another computer also
+/// names the computer the person sits at.
+pub const HOST_SCRIPT: &str =
+    "Object.defineProperty(window, '__PI_COMPUTER_HOST__', { value: Object.freeze({}) });";
 /// The menu entry for this computer's own window.
 const LOCAL_ITEM: &str = "backend-select:";
 
@@ -151,7 +160,8 @@ fn parse_peers(body: &str) -> Vec<Peer> {
 }
 
 /// Where the local server put another computer: only an address on this computer.
-fn parse_peer_address(body: &str) -> Option<(Url, String)> {
+/// With it, that computer's name and this computer's own id on the list.
+fn parse_peer_address(body: &str) -> Option<(Url, String, Option<String>)> {
     let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
     let url = Url::parse(value["url"].as_str()?).ok()?;
     if url.scheme() != "http"
@@ -170,7 +180,50 @@ fn parse_peer_address(body: &str) -> Option<(Url, String)> {
         .chars()
         .take(80)
         .collect();
-    Some((url, name))
+    let own = value["self"]
+        .as_str()
+        .filter(|id| is_peer_id(id))
+        .map(str::to_string);
+    Some((url, name, own))
+}
+
+/// What a page may ask a window to show: the app's page, at a session or a
+/// folder. Never another path: `/api/…` would run that GET as the owner.
+fn app_path(path: &str) -> Option<&str> {
+    let allowed = (path == "/" || path.starts_with("/?"))
+        && path.len() <= 4096
+        && !path.contains(['\\', '#', '\r', '\n']);
+    allowed.then_some(path)
+}
+
+/// `/?session=<id>` and nothing else: the page can open that without reloading.
+fn session_of(path: &str) -> Option<&str> {
+    let id = path.strip_prefix("/?session=")?;
+    let plain = !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    plain.then_some(id)
+}
+
+/// The request in an `OPEN_URL` navigation: which computer, and where in its app.
+fn parse_open_request(url: &Url) -> Option<(String, String)> {
+    if !url.as_str().starts_with(OPEN_URL) || url.path() != "/open-computer" {
+        return None;
+    }
+    let mut id = None;
+    let mut path = None;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "id" => id = Some(value.into_owned()),
+            "path" => path = Some(value.into_owned()),
+            _ => {}
+        }
+    }
+    let id = id.filter(|id| id == "local" || is_peer_id(id))?;
+    let path = app_path(path.as_deref().unwrap_or("/"))?.to_string();
+    Some((id, path))
 }
 
 /// The computers this one can show, or none when its own server is not running
@@ -235,6 +288,57 @@ fn remember_peer(app: &AppHandle, id: Option<&str>) {
     let _ = write_config(&dir, &config);
 }
 
+/// Put `to` where `from` is, so the app keeps its place on screen when the
+/// window for another computer takes over from this computer's (or back).
+/// The two differ in chrome (one has a native title bar), so the outer frames
+/// are matched, not the content sizes.
+fn match_frame(from: &WebviewWindow, to: &WebviewWindow) {
+    if !from.is_visible().unwrap_or(false) || from.is_minimized().unwrap_or(false) {
+        return;
+    }
+    if from.is_fullscreen().unwrap_or(false) {
+        let _ = to.set_fullscreen(true);
+        return;
+    }
+    if to.is_fullscreen().unwrap_or(false) {
+        let _ = to.set_fullscreen(false);
+    }
+    if from.is_maximized().unwrap_or(false) {
+        let _ = to.maximize();
+        return;
+    }
+    if to.is_maximized().unwrap_or(false) {
+        let _ = to.unmaximize();
+    }
+    let (Ok(position), Ok(outer)) = (from.outer_position(), from.outer_size()) else {
+        return;
+    };
+    let chrome = match (to.outer_size(), to.inner_size()) {
+        (Ok(outer), Ok(inner)) => (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        ),
+        _ => (0, 0),
+    };
+    let _ = to.set_size(PhysicalSize::new(
+        outer.width.saturating_sub(chrome.0).max(1),
+        outer.height.saturating_sub(chrome.1).max(1),
+    ));
+    let _ = to.set_position(position);
+    desktop_log(
+        to.app_handle(),
+        &format!(
+            "backend: {} takes the frame of {} ({}x{} at {},{})",
+            to.label(),
+            from.label(),
+            outer.width,
+            outer.height,
+            position.x,
+            position.y
+        ),
+    );
+}
+
 /// Back to this computer's own window; the server kept running all along.
 fn show_local(app: &AppHandle) {
     if let Ok(mut slot) = ACTIVE_PEER.lock() {
@@ -242,10 +346,33 @@ fn show_local(app: &AppHandle) {
     }
     remember_peer(app, None);
     if let Some(window) = app.get_webview_window(REMOTE_WINDOW) {
+        if let Some(local) = app.get_webview_window(crate::shell::WINDOW_LABEL) {
+            match_frame(&window, &local);
+        }
         let _ = window.destroy();
     }
     desktop_log(app, "backend: showing this computer");
     crate::shell::show_main_window(app);
+}
+
+/// This computer's own window, at a session or folder a page asked for.
+fn show_local_at(app: &AppHandle, path: &str) {
+    show_local(app);
+    if path == "/" {
+        return;
+    }
+    // A session opens in place, the way a clicked notification opens one.
+    if let Some(session) = session_of(path) {
+        let _ = app.emit(
+            crate::shell::NOTIFICATION_CLICKED_EVENT,
+            session.to_string(),
+        );
+        return;
+    }
+    let target = crate::shell::local_server_url().and_then(|base| base.join(path).ok());
+    if let (Some(url), Some(window)) = (target, app.get_webview_window(crate::shell::WINDOW_LABEL)) {
+        let _ = window.navigate(url);
+    }
 }
 
 /// At launch: show the computer of the device group the window showed last.
@@ -253,7 +380,7 @@ fn show_local(app: &AppHandle) {
 pub fn reopen_peer(app: &AppHandle) {
     let Ok(dir) = config_dir(app) else { return };
     if let Some(id) = load_config(&dir).peer {
-        open_peer(app, &id, true);
+        open_peer(app, &id, true, None);
     }
 }
 
@@ -274,7 +401,9 @@ fn report_peer_failure(app: &AppHandle, error: &str) {
 ///
 /// `at_launch`: reopening what was shown last. A failure then stays on this
 /// computer without a dialog, and a computer that left the group is forgotten.
-fn open_peer(app: &AppHandle, id: &str, at_launch: bool) {
+/// `path`: where in that computer's app (`app_path`), when a page asked for a
+/// session or a folder.
+fn open_peer(app: &AppHandle, id: &str, at_launch: bool, path: Option<String>) {
     if !is_peer_id(id) {
         return;
     }
@@ -300,8 +429,13 @@ fn open_peer(app: &AppHandle, id: &str, at_launch: bool) {
         let main = handle.clone();
         let _ = handle.run_on_main_thread(move || {
             let reveal = !(at_launch && crate::shell::launched_at_login());
-            let shown = opened.and_then(|(url, name)| {
-                show_peer_window(&main, &id, url, &name, reveal).map_err(|e| e.to_string())
+            let shown = opened.and_then(|(url, name, own)| {
+                let url = match path.as_deref().and_then(app_path) {
+                    Some(path) => url.join(path).map_err(|e| e.to_string())?,
+                    None => url,
+                };
+                show_peer_window(&main, &id, url, &name, own.as_deref(), reveal)
+                    .map_err(|e| e.to_string())
             });
             if let Err(error) = shown {
                 desktop_log(
@@ -323,6 +457,7 @@ fn show_peer_window(
     id: &str,
     url: Url,
     name: &str,
+    viewer: Option<&str>,
     reveal: bool,
 ) -> tauri::Result<()> {
     let title = if name.is_empty() {
@@ -342,7 +477,14 @@ fn show_peer_window(
             window.navigate(url)?;
             window
         }
-        None => build_remote_window_with(app, url, reveal)?,
+        None => {
+            let window = build_remote_window_with(app, url, viewer, false)?;
+            // Where this computer's own window is, before it is shown.
+            if let Some(local) = app.get_webview_window(crate::shell::WINDOW_LABEL) {
+                match_frame(&local, &window);
+            }
+            window
+        }
     };
     window.set_title(&title)?;
     if let Ok(mut slot) = ACTIVE_PEER.lock() {
@@ -363,7 +505,8 @@ fn show_peer_window(
 /// Debug builds only: replay menu choices from `PI_DESKTOP_BACKEND_SCRIPT`
 /// (`peer:<id>`, `local`, `wait:<seconds>`, comma separated) through the same
 /// handler a click reaches, so the window swaps can be checked on a machine
-/// nobody is sitting at.
+/// nobody is sitting at. `open:<query>` replays a page's request for a session
+/// of a computer (`id=…&path=…`, percent-encoded as in `OPEN_URL`).
 #[cfg(debug_assertions)]
 pub fn replay_debug_script(app: &AppHandle) {
     let Ok(script) = std::env::var("PI_DESKTOP_BACKEND_SCRIPT") else {
@@ -374,6 +517,17 @@ pub fn replay_debug_script(app: &AppHandle) {
         for step in script.split(',').map(str::trim) {
             if let Some(seconds) = step.strip_prefix("wait:") {
                 std::thread::sleep(Duration::from_secs(seconds.parse().unwrap_or(1)));
+                continue;
+            }
+            if let Some(query) = step.strip_prefix("open:") {
+                let Ok(url) = Url::parse(&format!("{OPEN_URL}?{query}")) else {
+                    continue;
+                };
+                let main = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    desktop_log(&main, &format!("backend: debug script opens {url}"));
+                    intercept_navigation(&main, crate::shell::WINDOW_LABEL, &url);
+                });
                 continue;
             }
             let id = match step.strip_prefix("peer:") {
@@ -392,7 +546,7 @@ pub fn replay_debug_script(app: &AppHandle) {
 
 pub fn menu_event(app: &AppHandle, id: &str) -> bool {
     if let Some(peer) = id.strip_prefix("backend-peer:") {
-        open_peer(app, peer, false);
+        open_peer(app, peer, false, None);
         return true;
     }
     if id == LOCAL_ITEM {
@@ -449,6 +603,18 @@ fn show_menu(app: &AppHandle, label: &str, peers: &[Peer]) -> Result<(), String>
 }
 
 pub fn intercept_navigation(app: &AppHandle, label: &str, url: &Url) -> bool {
+    if url.as_str().starts_with(OPEN_URL) {
+        // Anything else under that address is not a page either: swallow it.
+        if let Some((id, path)) = parse_open_request(url) {
+            desktop_log(app, &format!("backend: a page asked for {id} at {path}"));
+            if id == "local" {
+                show_local_at(app, &path);
+            } else {
+                open_peer(app, &id, false, Some(path));
+            }
+        }
+        return true;
+    }
     if url.as_str() != MENU_URL {
         return false;
     }
@@ -474,14 +640,23 @@ pub fn intercept_navigation(app: &AppHandle, label: &str, url: &Url) -> bool {
 fn build_remote_window_with(
     app: &AppHandle,
     url: Url,
+    viewer: Option<&str>,
     visible: bool,
 ) -> tauri::Result<WebviewWindow> {
     if let Ok(mut slot) = REMOTE_ORIGIN.lock() {
         *slot = Some(url.clone());
     }
     let handle = app.clone();
-    // The page of another computer may open the native picker (a navigation this
-    // window intercepts); it has no IPC at all.
+    // The computer the person sits at, for the page's sidebar (lib/computer-host.ts).
+    // Its id is letters, digits, `-` and `_` (`is_peer_id`), so it needs no escaping.
+    let host_script = match viewer.filter(|id| is_peer_id(id)) {
+        Some(id) => format!(
+            "Object.defineProperty(window, '__PI_COMPUTER_HOST__', {{ value: Object.freeze({{ viewer: '{id}' }}) }});"
+        ),
+        None => HOST_SCRIPT.to_string(),
+    };
+    // The page of another computer may open the native picker or ask for another
+    // computer (navigations this window intercepts); it has no IPC at all.
     WebviewWindowBuilder::new(app, REMOTE_WINDOW, WebviewUrl::External(url))
         .title("Pi Agent — Remote")
         .inner_size(1440.0, 900.0)
@@ -492,6 +667,7 @@ fn build_remote_window_with(
             "Object.defineProperty(window, '__PI_REMOTE_BACKEND__', { value: true });",
         )
         .initialization_script(LOGO_SCRIPT)
+        .initialization_script(&host_script)
         .on_navigation(move |url| {
             if intercept_navigation(&handle, REMOTE_WINDOW, url) {
                 return false;
@@ -557,6 +733,44 @@ mod tests {
     }
 
     #[test]
+    fn a_page_may_only_ask_for_a_computer_and_an_app_page() {
+        let peer = "b".repeat(22);
+        let ask = |query: &str| {
+            super::parse_open_request(&tauri::Url::parse(&format!("{}?{query}", super::OPEN_URL)).unwrap())
+        };
+        assert_eq!(
+            ask(&format!("id={peer}&path=%2F%3Fsession%3Dabc-123")),
+            Some((peer.clone(), "/?session=abc-123".to_string()))
+        );
+        assert_eq!(
+            ask("id=local&path=%2F%3Fcwd%3D%252FUsers%252Fme%252Fa%2520b"),
+            Some(("local".to_string(), "/?cwd=%2FUsers%2Fme%2Fa%20b".to_string()))
+        );
+        // No path means the computer's start page.
+        assert_eq!(ask(&format!("id={peer}")), Some((peer.clone(), "/".to_string())));
+        // Not a computer, and never anything but the app's own page.
+        assert_eq!(ask("id=short&path=%2F"), None);
+        assert_eq!(ask("path=%2F"), None);
+        assert_eq!(ask(&format!("id={peer}&path=%2Fapi%2Fsessions")), None);
+        assert_eq!(ask(&format!("id={peer}&path=https%3A%2F%2Fexample.com%2F")), None);
+        assert_eq!(ask(&format!("id={peer}&path=%2F%3Fa%3D1%23x")), None);
+        assert_eq!(ask(&format!("id={peer}&path=%2F%5C%5Cevil")), None);
+        // Another address of the reserved host is not this request.
+        assert_eq!(
+            super::parse_open_request(&tauri::Url::parse("https://pi-desktop.invalid/open-computer-x?id=local").unwrap()),
+            None
+        );
+        assert_eq!(super::parse_open_request(&tauri::Url::parse(super::MENU_URL).unwrap()), None);
+
+        // Only a plain session id opens in place; anything else reloads the page.
+        assert_eq!(super::session_of("/?session=abc-123_X"), Some("abc-123_X"));
+        assert_eq!(super::session_of("/?session=abc&cwd=/x"), None);
+        assert_eq!(super::session_of("/?session="), None);
+        assert_eq!(super::session_of("/?cwd=/x"), None);
+        assert_eq!(super::session_of("/"), None);
+    }
+
+    #[test]
     fn lists_the_other_computers_of_the_device_group() {
         let own = "a".repeat(22);
         let other = "b".repeat(22);
@@ -580,11 +794,24 @@ mod tests {
 
     #[test]
     fn a_peer_window_only_loads_an_address_on_this_computer() {
-        let (url, name) =
+        let (url, name, own) =
             super::parse_peer_address(r#"{"url":"http://127.0.0.1:41234/","name":"Mac mini"}"#)
                 .unwrap();
         assert_eq!(url.as_str(), "http://127.0.0.1:41234/");
         assert_eq!(name, "Mac mini");
+        assert_eq!(own, None);
+        // This computer's own id comes along; anything that is not an id is dropped.
+        let own_id = "a".repeat(22);
+        let (_, _, own) = super::parse_peer_address(&format!(
+            r#"{{"url":"http://127.0.0.1:41234/","name":"Mac mini","self":"{own_id}"}}"#
+        ))
+        .unwrap();
+        assert_eq!(own, Some(own_id));
+        let (_, _, own) = super::parse_peer_address(
+            r#"{"url":"http://127.0.0.1:41234/","name":"Mac mini","self":"'});alert(1)//"}"#,
+        )
+        .unwrap();
+        assert_eq!(own, None);
         for body in [
             r#"{"url":"https://evil.example/","name":"x"}"#,
             r#"{"url":"http://127.0.0.1/","name":"x"}"#,

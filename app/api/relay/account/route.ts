@@ -12,9 +12,11 @@ export const runtime = "nodejs";
 // GET /api/relay/account - the computers on this account, for a paired phone to switch
 // between: names and public keys only. The phone asks a computer it already trusts
 // (through the encrypted session), never the relay.
-export async function GET() {
+export async function GET(req: Request) {
   const peers = getRelayConnector()?.accountPeers() ?? { self: "", desktops: [] };
-  return NextResponse.json(peers, { headers: { "Cache-Control": "no-store" } });
+  // `local`: asked from this computer's own window, so the page knows whether it
+  // is being looked at here or from a phone or another computer.
+  return NextResponse.json({ ...peers, local: isLocalRequest(req) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 function failure(error: unknown) {

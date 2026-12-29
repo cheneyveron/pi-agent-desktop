@@ -25,6 +25,8 @@ export const APP_PREF_KEYS = {
   projectViewMode: "pi-web:project-view-mode",
   /** Project roots whose session list is folded in the sidebar tree. */
   collapsedProjects: "pi-web:collapsed-projects",
+  /** "<computer id>:<project root>" of folded projects of other computers of the device group. */
+  collapsedPeerProjects: "pi-web:collapsed-peer-projects",
   /** Project root -> additional five-session pages shown past the preview cap. */
   expandedProjects: "pi-web:expanded-projects",
   /** "1" while the sidebar Chats section is folded. */

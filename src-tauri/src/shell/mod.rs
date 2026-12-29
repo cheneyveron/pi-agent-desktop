@@ -24,6 +24,7 @@ use crate::logging::{desktop_log, since_process_start_ms};
 #[cfg(target_os = "macos")]
 pub use macos_menu::build_macos_app_menu;
 pub use notification::show_session_notification;
+pub(crate) use notification::NOTIFICATION_CLICKED_EVENT;
 #[cfg(target_os = "linux")]
 pub use platform_tray::build_linux_tray;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

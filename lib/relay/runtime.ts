@@ -105,12 +105,8 @@ export function accountVapidKeys(): { publicKey: string; privateKey: string } | 
   }
 }
 
-/**
- * Open another computer of this device account for the desktop window: a port on
- * 127.0.0.1 whose requests travel to that computer through the encrypted relay
- * (lib/relay/peer-proxy.ts). Null when it is not on the list, or the relay is off.
- */
-export async function openRelayPeer(id: string): Promise<{ url: string; name: string } | null> {
+/** The one proxy to a computer of this device account: its port for the window, its session for this server. */
+async function relayPeerProxy(id: string): Promise<{ proxy: PeerProxy; name: string } | null> {
   const target = await getRelayConnector()?.peerTarget(id);
   if (!target) return null;
   const peers = relayGlobal.__piRelayPeers ??= new Map();
@@ -130,8 +126,74 @@ export async function openRelayPeer(id: string): Promise<{ url: string; name: st
     peers.set(id, opening);
     opening.catch(() => { if (peers.get(id) === opening) peers.delete(id); });
   }
-  const proxy = await opening;
-  return { url: `http://127.0.0.1:${proxy.port}/`, name: target.name };
+  return { proxy: await opening, name: target.name };
+}
+
+/**
+ * Open another computer of this device account for the desktop window: a port on
+ * 127.0.0.1 whose requests travel to that computer through the encrypted relay
+ * (lib/relay/peer-proxy.ts). Null when it is not on the list, or the relay is off.
+ */
+export async function openRelayPeer(id: string): Promise<{ url: string; name: string } | null> {
+  const opened = await relayPeerProxy(id);
+  return opened ? { url: `http://127.0.0.1:${opened.proxy.port}/`, name: opened.name } : null;
+}
+
+export interface PeerAnswer {
+  status: number;
+  headers: [string, string][];
+  body: ReadableStream<Uint8Array>;
+}
+
+/**
+ * One request from this server to another computer of the device account,
+ * through the encrypted relay. Null when that computer is not on the list (or
+ * the relay is off); throws PeerUnavailableError when it cannot be reached.
+ * The other computer sees a request from a computer of its account, never a
+ * local one.
+ */
+export async function requestRelayPeer(
+  id: string,
+  head: { method: string; url: string; headers?: [string, string][] },
+  body?: Uint8Array,
+  signal?: AbortSignal,
+): Promise<PeerAnswer | null> {
+  const opened = await relayPeerProxy(id);
+  if (!opened) return null;
+  return opened.proxy.request({ method: head.method, url: head.url, headers: head.headers ?? [] }, body, signal);
+}
+
+/** `requestRelayPeer` for a small JSON answer; null when the peer is unknown, unreachable, or answers anything but 200 JSON. */
+export async function fetchRelayPeerJson(id: string, url: string, options: { timeoutMs?: number; maxBytes?: number } = {}): Promise<unknown | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
+  try {
+    const answer = await requestRelayPeer(id, { method: "GET", url, headers: [["accept", "application/json"]] }, undefined, controller.signal);
+    if (!answer) return null;
+    if (answer.status !== 200) {
+      await answer.body.cancel().catch(() => undefined);
+      return null;
+    }
+    const limit = options.maxBytes ?? 32 * 1024 * 1024;
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const reader = answer.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export type JoinStart = "requested" | "invalid" | "already-joined";

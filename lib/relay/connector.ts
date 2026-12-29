@@ -38,7 +38,7 @@ import {
   type JoinToken,
   type PendingJoin,
 } from "./account.ts";
-import { RELAY_DEVICE_HEADER, RELAY_MARK_HEADER, relayMarkSecret } from "./mark.ts";
+import { RELAY_DEVICE_HEADER, RELAY_MARK_HEADER, RELAY_PEER_HEADER, relayMarkSecret } from "./mark.ts";
 import {
   HandshakeState,
   NoiseError,
@@ -1097,6 +1097,8 @@ export class RelayConnector {
       const headers = new Headers(sanitizeRequestHeaders(head.headers));
       headers.set(RELAY_MARK_HEADER, relayMarkSecret());
       headers.set(RELAY_DEVICE_HEADER, session.deviceId!);
+      // Another computer of the account, not a phone (client headers named x-pi-relay-* were dropped above).
+      if (session.peerDesktop) headers.set(RELAY_PEER_HEADER, session.peerDesktop);
       const response = await fetchImpl(`${this.options.localOrigin()}${head.url}`, {
         method: head.method,
         headers,

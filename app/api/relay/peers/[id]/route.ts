@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { isLocalRequest } from "@/lib/remote-access";
 import { isApiRequestAllowed } from "@/lib/request-security";
-import { openRelayPeer } from "@/lib/relay/runtime";
+import { getRelayConnector, openRelayPeer } from "@/lib/relay/runtime";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -19,7 +19,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   try {
     const opened = await openRelayPeer(id);
     if (!opened) return NextResponse.json({ error: "That computer is not in this device group." }, { status: 404 });
-    return NextResponse.json(opened, { headers: { "Cache-Control": "no-store" } });
+    // `self`: this computer's id on the list, which the window passes to the other
+    // computer's page so its sidebar knows where the person is sitting.
+    return NextResponse.json({ ...opened, self: getRelayConnector()?.agentId ?? null }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
   }

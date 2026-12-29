@@ -54,6 +54,8 @@ import {
 } from "@/lib/desktop-menu";
 import { getDesktopPlatform, type DesktopPlatform } from "@/lib/desktop-window";
 import { ComputerSwitcherRow, useWindowDrag } from "./desktop";
+import { ComputerTag, PeerProjects } from "./PeerProjects";
+import { usePeerComputers } from "@/hooks/usePeerComputers";
 import { ChatConfirmDialog } from "./ChatConfirmDialog";
 import { SessionSearch } from "./SessionSearch";
 import { ProjectViewMenu, type ProjectViewMode } from "./ProjectViewMenu";
@@ -1568,6 +1570,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const pinnedFamilies = [...pinnedChatFamilies, ...pinnedProjectFamilies]
     .sort((a, b) => b.latestModified.localeCompare(a.latestModified));
   const sessionsById = useMemo(() => new Map(allSessions.map((session) => [session.id, session])), [allSessions]);
+  // The other computers of the device group, listed in the same Projects list.
+  const peerComputers = usePeerComputers();
   const allProjects = orderProjects(
     groupByProject(projectSessions, { runningIds: runningSessionIds, unreadIds: unreadSessionIds }),
     sessionUi.state.projectOrder,
@@ -1880,6 +1884,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             <span className="sidebar-project-tree-name">
               {displayName}
             </span>
+            {/* Seen from another computer or a phone, this computer's projects name it too. */}
+            {peerComputers.selfLabel && <ComputerTag name={peerComputers.selfLabel} />}
             {/* A folded project hides its rows, so the count (and any running
                 or unread chips) must stay readable on the header itself. */}
             {isCollapsed && (
@@ -2507,6 +2513,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             </button>
           </div>
         </div>
+        {/* The computer the person sits at comes first: seen from there, its projects go above this computer's. */}
+        {!projectsSectionFolded && peerComputers.host && peerComputers.before.length > 0 && (
+          <PeerProjects computers={peerComputers.before} host={peerComputers.host} query={trimmedSessionQuery} />
+        )}
         {!projectsSectionFolded && (activeProjects.length === 0 && !(trimmedSessionQuery && archivedProjects.length > 0) ? (
           <div className="sidebar-project-tree-empty">
             {loading
@@ -2550,6 +2560,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         ) : projectViewMode === "timeline"
           ? renderTimeline()
           : activeProjects.map((group) => renderProjectGroup(group)))}
+        {/* Other computers of the device group, after this computer's own projects. */}
+        {!projectsSectionFolded && peerComputers.host && peerComputers.after.length > 0 && (
+          <PeerProjects computers={peerComputers.after} host={peerComputers.host} query={trimmedSessionQuery} />
+        )}
         {!projectsSectionFolded && archivedProjects.length > 0 && (
           <ArchivedProjectsSection
             count={archivedProjects.length}

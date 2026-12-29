@@ -12740,3 +12740,111 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
     height: 44px;
   }
 }
+
+/* ==========================================================================
+   One sidebar for the device group (components/PeerProjects.tsx): the projects
+   of the other computers sit in the same Projects list, each naming its
+   computer. New fork classes only; nothing here overrides an upstream rule.
+   ========================================================================== */
+
+/* The computer a project lives on, right after the project's name. It gives
+   way before the name does, and never takes more than a third of the row. */
+.sidebar-project-tree-computer {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 34%;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-dim) 14%, transparent);
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-regular);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A session of another computer: the look of .session-item, whose own layout
+   lives in inline styles of the full row (it has a menu; this one only opens). */
+.sidebar-peer-session {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  padding-left: 11px;
+  background: transparent;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native);
+}
+
+.sidebar-peer-session:hover,
+.sidebar-peer-session:focus-visible {
+  background: var(--bg-hover);
+}
+
+.sidebar-peer-session .session-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-peer-session .session-item-time {
+  color: var(--text-dim);
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.sidebar-peer-session-glyph {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+/* A computer with nothing to list: offline, or still being read. */
+.sidebar-peer-computer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: calc(100% - 20px);
+  min-height: 30px;
+  margin: 0 10px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-peer-computer:hover,
+.sidebar-peer-computer:focus-visible {
+  background: var(--bg-hover);
+}
+
+.sidebar-peer-computer.is-offline .sidebar-project-tree-name,
+.sidebar-peer-computer.is-offline .sidebar-project-tree-folder {
+  opacity: 0.6;
+}
+
+.sidebar-peer-computer-state {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}

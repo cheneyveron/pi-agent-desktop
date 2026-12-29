@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { KeyPair } from "./noise.ts";
 import { PhoneTunnel, RelayClosedError, type SocketFactory } from "./phone-client.ts";
+import { isServerOnlyPeerPath } from "./peer-forward.ts";
 
 /**
  * How the desktop window of one computer shows another computer of its device
@@ -43,6 +44,8 @@ const DEFAULT_MAX_BODY = 64 * 1024 * 1024;
 // What must not travel on: the connector on the other side rebuilds or refuses these anyway.
 const DROP_REQUEST = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "cookie", "te", "trailer"]);
 const DROP_RESPONSE = new Set(["connection", "keep-alive", "transfer-encoding", "content-length", "content-encoding", "set-cookie", "trailer"]);
+export const PEER_DROP_REQUEST_HEADERS: ReadonlySet<string> = DROP_REQUEST;
+export const PEER_DROP_RESPONSE_HEADERS: ReadonlySet<string> = DROP_RESPONSE;
 
 export class PeerUnavailableError extends Error {
   /** "removed": not on the list (either way). "offline": the other computer is not connected. */
@@ -221,6 +224,62 @@ export class PeerProxy {
     this.idleTimer.unref?.();
   }
 
+  /**
+   * One request to the other computer made by this server itself (the sidebar's
+   * list of that computer's sessions, the shared model credentials), over the
+   * same session the window's port uses. Throws PeerUnavailableError when the
+   * other computer cannot be reached. The session counts as busy until the
+   * answer's body ends or is cancelled.
+   */
+  async request(
+    head: { method: string; url: string; headers: [string, string][] },
+    body?: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<{ status: number; headers: [string, string][]; body: ReadableStream<Uint8Array> }> {
+    this.touch(1);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.touch(-1);
+    };
+    try {
+      let answer;
+      try {
+        const tunnel = await this.session();
+        answer = await tunnel.request(head, body, signal);
+      } catch (error) {
+        if (error instanceof PeerUnavailableError) throw error;
+        throw new PeerUnavailableError("failed", error instanceof Error ? error.message : String(error));
+      }
+      const reader = answer.body.getReader();
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              release();
+              controller.close();
+            } else {
+              controller.enqueue(value);
+            }
+          } catch (error) {
+            release();
+            controller.error(error);
+          }
+        },
+        cancel(reason) {
+          release();
+          return reader.cancel(reason).catch(() => undefined);
+        },
+      });
+      return { status: answer.head.status, headers: answer.head.headers, body: stream };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!this.allowed(req)) {
       res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
@@ -229,6 +288,13 @@ export class PeerProxy {
     }
     const method = (req.method ?? "GET").toUpperCase();
     const url = req.url ?? "/";
+    // What only this computer's server asks of the other one (the shared
+    // sign-ins and keys) is not for a page or another program on this port.
+    if (isServerOnlyPeerPath(url)) {
+      res.writeHead(404, { "content-type": "text/plain", "cache-control": "no-store" });
+      res.end("Not found");
+      return;
+    }
     const headers: [string, string][] = [];
     for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
       if (!DROP_REQUEST.has(req.rawHeaders[i].toLowerCase())) headers.push([req.rawHeaders[i], req.rawHeaders[i + 1]]);

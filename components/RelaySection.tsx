@@ -8,6 +8,7 @@ import { formatRelativeTime } from "@/lib/i18n/format";
 import type { AccountSnapshot, PendingPairing, RelayStatus } from "@/lib/relay/connector";
 import type { PairedDevice } from "@/lib/relay/store";
 import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+import { SharedModelsRow } from "./SharedModelsControls";
 
 interface RelayResponse {
   local: boolean;
@@ -296,6 +297,7 @@ export function RelaySection() {
             {account.desktops.length > 1 && (
               <span className="settings-option-hint">{t("relay.accountSwitchHint")}</span>
             )}
+            <SharedModelsRow local={local} />
             {local && account.joinToken && (
               <div className="settings-option">
                 <span className="settings-option-text">

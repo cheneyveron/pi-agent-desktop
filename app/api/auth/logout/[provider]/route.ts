@@ -1,6 +1,7 @@
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { removeStoredCredentialIfType } from "@/lib/provider-credential-store";
 import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { sharedModelsWriteBlock } from "@/lib/shared-models-server";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,8 @@ export async function POST(
   _req: Request,
   { params }: { params: Promise<{ provider: string }> }
 ) {
+  const sharedBlock = sharedModelsWriteBlock();
+  if (sharedBlock) return sharedBlock;
   const { provider } = await params;
   const modelRuntime = await getModelRuntimeWithExtensions();
   if (!modelRuntime.getProvider(provider)?.auth.oauth) {

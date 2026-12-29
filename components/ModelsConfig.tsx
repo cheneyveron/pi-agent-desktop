@@ -75,6 +75,7 @@ import { providerBadgeLabel } from "./enabled-models-helpers";
 import { OAuthPastePanel } from "./OAuthPastePanel";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderUsageSummary } from "./ProviderUsageSummary";
+import { SharedModelsBanner } from "./SharedModelsControls";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -2464,6 +2465,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp,
     <>
     <ConfigPanelShell embedded={embedded} title={t("common.models")} subtitle="~/.pi/agent/models.json" closeLabel={t("i18n.close")} onClose={onClose}>
 
+        <SharedModelsBanner />
         <EnabledModelsBanner controller={enabledModels} />
 
         {/* Body */}
