@@ -560,6 +560,36 @@ fn show_peer_window(
     Ok(())
 }
 
+/// Debug builds only: replay menu choices from `PI_DESKTOP_BACKEND_SCRIPT`
+/// (`peer:<id>`, `local`, `wait:<seconds>`, comma separated) through the same
+/// handler a click reaches, so the window swaps can be checked on a machine
+/// nobody is sitting at.
+#[cfg(debug_assertions)]
+pub fn replay_debug_script(app: &AppHandle) {
+    let Ok(script) = std::env::var("PI_DESKTOP_BACKEND_SCRIPT") else {
+        return;
+    };
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        for step in script.split(',').map(str::trim) {
+            if let Some(seconds) = step.strip_prefix("wait:") {
+                std::thread::sleep(Duration::from_secs(seconds.parse().unwrap_or(1)));
+                continue;
+            }
+            let id = match step.strip_prefix("peer:") {
+                Some(peer) => format!("backend-peer:{peer}"),
+                None if step == "local" => "backend-select:".to_string(),
+                None => continue,
+            };
+            let main = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                desktop_log(&main, &format!("backend: debug script chooses {id}"));
+                menu_event(&main, &id);
+            });
+        }
+    });
+}
+
 pub fn menu_event(app: &AppHandle, id: &str) -> bool {
     if let Some(peer) = id.strip_prefix("backend-peer:") {
         open_peer(app, peer, false);

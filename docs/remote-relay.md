@@ -266,10 +266,12 @@ that lies), `lib/relay/peer-proxy.test.mjs` (two computers through a real relay)
 `e2e/relay-account.mjs` (three Pi servers, Chromium and WebKit: the phone switching, a
 desktop window on another computer, a server joining from its environment). The native
 menu and window swap in `src-tauri/src/backend.rs` have unit tests for what they parse;
-reopening the remembered computer at launch was run with the real app against two Pi
-servers (2026-12-29: the remote window loaded the other computer, and an id that is not
-on the list fell back to the local window and was forgotten). Choosing from the menu and
-going back to Local are checked by hand.
+the window swaps were run with the real app against three Pi servers and a relay
+(2026-12-29), replaying menu choices with `PI_DESKTOP_BACKEND_SCRIPT` (debug builds
+only: `peer:<id>`, `local`, `wait:<seconds>`): this computer → a second → a third →
+back → the second again, the remembered computer reopened at launch, and an id that is
+not on the list falling back to the local window. Opening the menu itself and reading
+its entries are checked by hand.
 
 ## Spike results (2026-11-02)
 

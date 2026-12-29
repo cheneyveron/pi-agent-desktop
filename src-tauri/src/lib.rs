@@ -1709,6 +1709,8 @@ pub fn run() {
                             schedule_reveal_deadline(app.handle());
                             // The computer of the device group shown last, if any.
                             backend::reopen_peer(app.handle());
+                            #[cfg(debug_assertions)]
+                            backend::replay_debug_script(app.handle());
                         }
                         Err(error) => {
                             eprintln!("Local backend failed to start: {error}");
