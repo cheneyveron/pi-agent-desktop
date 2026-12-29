@@ -117,6 +117,23 @@ groups" in Settings).
    Tapping one opens it. Drafts and the last open session are kept per computer; theme
    and language follow the phone.
 
+6. In the desktop app, click the computer's name at the top of the sidebar (or Settings ›
+   Desktop › **Switch backend…**): the menu lists the other computers of the group.
+   Choosing one shows its sessions in this window, through the relay; nothing restarts,
+   and **Local** brings this computer back. The other computer has to be running Pi.
+
+A server without a window (Docker, a remote host) cannot paste a token. Start it with
+the token in its environment instead, then allow it on a computer of the group as in
+step 4:
+
+```
+PI_RELAY_JOIN_TOKEN=pij1_…        # from "Copy join token"
+PI_RELAY_COMPUTER_NAME=Build server   # optional; the host name otherwise
+```
+
+The token is only read while the server is not in a group; once it has joined it can be
+removed from the environment.
+
 Removing a computer (**Remove** next to it, on another computer of the group) cuts it off
 at once and replaces the join token. Removing a phone on any computer removes it from
 all of them. For notifications from a computer, open it on the phone once.
@@ -132,6 +149,9 @@ without the **Allow** click, but it lets a stranger ask.
   are signed by a computer already in the group, and every computer checks that.
 - Phones are authenticated by their own keys (Noise IK); the relay admin token only lets a
   desktop register.
+- Every computer of a group has the same owner-level access to the others, through the
+  same encrypted sessions a phone uses. The port a computer opens to show another one
+  listens on 127.0.0.1 only.
 - A paired phone has owner-level access (terminals, sessions), like the computer's own
   window. It cannot change the relay, pair phones, unlock chats, or open windows on the computer.
 - Where the browser cannot keep a non-extractable key in storage, the shell keeps the

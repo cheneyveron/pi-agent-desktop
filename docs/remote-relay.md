@@ -16,6 +16,7 @@ Deploying: [remote-relay-deploy.md](remote-relay-deploy.md).
 | Settings and routes | `components/RelaySection.tsx`, `app/api/relay/**` |
 | Phone client, shell, tunnel worker, build | `lib/relay/phone-client.ts`, `relay-shell/`, `scripts/build-relay-shell.mjs` (`npm run relay:shell`) |
 | Device account (several computers, one list of phones) | `lib/relay/account.ts`, the account parts of `relay/server.mjs` and `connector.ts`, `app/api/relay/account/**`, `relay-shell/desktops.ts` |
+| One computer showing another | `lib/relay/peer-proxy.ts`, `openRelayPeer()` in `runtime.ts`, `app/api/relay/peers/[id]`, the group entries of the backend menu in `src-tauri/src/backend.rs`, `components/desktop/ComputerSwitcherRow.tsx` |
 | Tests | `lib/relay/*.test.mjs`, `relay/*.test.mjs`, `relay-shell/*.test.mjs`, `e2e/relay.mjs` and `e2e/relay-account.mjs` (browser, production build) |
 
 ## Goal and threat model
@@ -214,9 +215,56 @@ from the computers it has opened at least once, since the app registers its subs
 with the computer it is talking to. A computer taken off the account still knows the
 shared push key: it could send notifications to those phones, nothing more.
 
+### Computer to computer
+
+The desktop app of one computer shows another computer of its account, so sessions on
+any of them are managed from whichever is at hand. Nothing new is trusted for this: the
+list already names every computer's Noise key, so a computer accepts a session from a
+key on the list the same way it accepts a paired phone (`peerByNoiseKey()` in the
+connector). The requests arrive marked as relay requests, so on the computer being shown
+they are never local: its relay settings, pairing and group membership stay its own.
+
+The computer that is looking opens that session itself, with its own key, and puts it
+behind a port on 127.0.0.1 (`lib/relay/peer-proxy.ts`):
+
+```
+window ──http──> 127.0.0.1:<port> (this computer's Pi server)
+                    └─ Noise IK session, as a phone would ──> relay ──> the other computer
+```
+
+- `POST /api/relay/peers/<id>` (local-only) starts the listener and answers with its
+  address; the desktop shell loads it in its remote window. The local server keeps
+  running, so nothing restarts and this computer's own sessions carry on.
+- The port answers only requests for its exact `127.0.0.1:<port>` authority, refuses
+  another origin's writes and cross-site requests, and is not reachable from the
+  network: the same exposure as the Pi server's own port.
+- One port per computer, remembered in `relay-peers.json`, so the window keeps its
+  origin and with it the drafts and last session it stored for that computer. A separate
+  origin per computer is also what keeps their browser state apart here; the phone needs
+  the storage swap above only because its shell has one origin.
+- The target is looked up from the signed list for every connection. A computer taken
+  off the list stops being reachable in both directions: the others close its open
+  sessions (`dropStalePeers()`), and its port on them answers "no longer in this device
+  group". An offline computer gets a page that retries.
+
+In the desktop app the backend menu (Settings › Desktop › Switch backend, or the
+computer's name at the top of the sidebar once the group has two computers) lists this
+computer, the others of the group and saved servers. Choosing a computer of the group
+swaps windows without a restart; saved servers still replace the backend and restart.
+Which computer was shown is not kept across launches: the app starts on its own
+computer, whose server carries the connection.
+
+A server without a window (Docker) joins with `PI_RELAY_JOIN_TOKEN` (and optionally
+`PI_RELAY_COMPUTER_NAME`), read at startup and removed from the environment; it asks
+like any other computer and waits for an **Allow** on a computer of the group.
+
 Verified by `lib/relay/account.test.mjs`, `relay/account.test.mjs`,
 `lib/relay/connector-account.test.mjs` (real relay and connectors, including a relay
-that lies) and `e2e/relay-account.mjs` (two Pi servers, Chromium and WebKit).
+that lies), `lib/relay/peer-proxy.test.mjs` (two computers through a real relay) and
+`e2e/relay-account.mjs` (three Pi servers, Chromium and WebKit: the phone switching, a
+desktop window on another computer, a server joining from its environment). The native
+menu and window swap in `src-tauri/src/backend.rs` have unit tests for what they parse;
+the clicks themselves are checked by hand.
 
 ## Spike results (2026-11-02)
 
@@ -288,8 +336,8 @@ steps were reproduced by hand).
 | R3 product | push through the tunnel worker, PWA manifest on E, Settings section, relay Dockerfile, entry-host build, deploy guide | end-to-end on a deployed relay |
 | R4 hardening | independent adversarial review, rate limits, reconnect and resume, real iPhone test | review findings closed |
 | R5 device account, phone | signed list on the relay, joining by token and approval, shell switcher, per-computer app state, shared push key | `e2e/relay-account.mjs`; not yet on a deployed relay |
-| R6 device account, desktop | reach another computer of the account from the desktop app through the relay (the backend menu) | not started |
-| R7 headless computers | a Docker server joins without a window | not started |
+| R6 device account, desktop | reach another computer of the account from the desktop app through the relay (the backend menu, the sidebar's computer row) | `lib/relay/peer-proxy.test.mjs`, `e2e/relay-account.mjs`; menu clicks by hand |
+| R7 headless computers | a server joins from `PI_RELAY_JOIN_TOKEN` and waits for approval | `e2e/relay-account.mjs` |
 
 Deployment choice (Hong Kong vs mainland, entry host) is deferred until R3; everything
 before that runs on localhost.
