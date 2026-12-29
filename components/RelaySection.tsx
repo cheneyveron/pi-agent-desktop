@@ -293,6 +293,9 @@ export function RelaySection() {
                 )}
               </div>
             ))}
+            {account.desktops.length > 1 && (
+              <span className="settings-option-hint">{t("relay.accountSwitchHint")}</span>
+            )}
             {local && account.joinToken && (
               <div className="settings-option">
                 <span className="settings-option-text">

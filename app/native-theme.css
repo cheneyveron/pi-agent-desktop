@@ -8674,6 +8674,13 @@ span.linenumber {
   background: var(--bg-selected);
 }
 
+/* The computer this window shows (components/desktop/ComputerSwitcherRow.tsx):
+   a header row like the ones below it, with the up/down mark of a picker. */
+.sidebar-computer-chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
 .sidebar-scheduled-label {
   flex: 1;
   min-width: 0;

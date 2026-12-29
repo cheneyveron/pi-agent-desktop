@@ -34,6 +34,11 @@ pub use window::{build_window, launched_at_login, AUTOSTART_ARG};
 
 pub(crate) const WINDOW_LABEL: &str = "main";
 
+/// This app's own server on 127.0.0.1, when it is the backend in use.
+pub(crate) fn local_server_url() -> Option<tauri::Url> {
+    webview_recovery::main_url()
+}
+
 /// The window is built hidden so the user never sees the webview before it has
 /// content (a blank vibrancy/white rectangle while Next.js loads). It is shown
 /// once, by whichever comes first: the UI saying its first screen is ready
@@ -86,8 +91,15 @@ pub fn schedule_reveal_after_page_load(app: &AppHandle) {
 
 pub fn show_main_window(app: &AppHandle) {
     MAIN_WINDOW_REVEALED.store(true, Ordering::SeqCst);
-    if let Some(window) = app
-        .get_webview_window(WINDOW_LABEL)
+    // While another computer of the device group is shown, that window is the
+    // app's face; this computer's own window stays hidden behind it.
+    let peer_window = if crate::backend::showing_peer() {
+        app.get_webview_window(crate::backend::REMOTE_WINDOW)
+    } else {
+        None
+    };
+    if let Some(window) = peer_window
+        .or_else(|| app.get_webview_window(WINDOW_LABEL))
         .or_else(|| app.get_webview_window(crate::backend::REMOTE_WINDOW))
     {
         // The paint mask is lifted only for the main window's own page; the remote

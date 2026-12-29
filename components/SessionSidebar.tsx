@@ -53,7 +53,7 @@ import {
   type NativeMenuPoint,
 } from "@/lib/desktop-menu";
 import { getDesktopPlatform, type DesktopPlatform } from "@/lib/desktop-window";
-import { useWindowDrag } from "./desktop";
+import { ComputerSwitcherRow, useWindowDrag } from "./desktop";
 import { ChatConfirmDialog } from "./ChatConfirmDialog";
 import { SessionSearch } from "./SessionSearch";
 import { ProjectViewMenu, type ProjectViewMode } from "./ProjectViewMenu";
@@ -2215,6 +2215,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
             {headerControls}
           </div>
         )}
+
+        {/* Desktop app in a device group: which computer this window shows, and the switch. */}
+        <ComputerSwitcherRow />
 
         {/* Row 1: New Session — full-width flat row, Claude Desktop style */}
         <button
