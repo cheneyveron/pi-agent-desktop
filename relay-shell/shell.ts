@@ -1,5 +1,6 @@
-import { exportPrivateKey, generateKeyPair, keyPairFromPrivate, type KeyPair } from "../lib/relay/noise.ts";
+import { base64UrlDecode, exportPrivateKey, generateKeyPair, keyPairFromPrivate, type KeyPair } from "../lib/relay/noise.ts";
 import { PhoneTunnel, pairPhone, parsePairingTicket, type PhoneConfig } from "../lib/relay/phone-client.ts";
+import { parseDesktopList, perDesktopState, swapStorage, type DesktopEntry } from "./desktops.ts";
 import { safeAppPath } from "./paths.ts";
 
 /**
@@ -11,6 +12,15 @@ import { safeAppPath } from "./paths.ts";
 const DB_NAME = "pi-relay";
 const STORE = "config";
 const KEY = "phone";
+/** The computers of the device account, and whose app state is in localStorage now. */
+const DESKTOPS_KEY = "desktops";
+/** One computer's app state while another computer is open: `storage:<agent id>`. */
+const STORAGE_PREFIX = "storage:";
+
+interface DesktopsState {
+  list: DesktopEntry[];
+  storageOwner: string;
+}
 
 interface StoredConfig {
   relayUrl: string;
@@ -56,6 +66,39 @@ async function dbPut(value: StoredConfig | null): Promise<void> {
   });
 }
 
+async function dbRead<T>(key: string): Promise<T | null> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(STORE).objectStore(STORE).get(key);
+    request.onsuccess = () => resolve((request.result as T | undefined) ?? null);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function dbWrite(key: string, value: unknown | null): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    if (value === null) tx.objectStore(STORE).delete(key);
+    else tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+/** Forget every computer but the one in the pairing: their list and the app state set aside for them. */
+async function dbClearDesktops(): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    const store = tx.objectStore(STORE);
+    store.delete(DESKTOPS_KEY);
+    store.delete(IDBKeyRange.bound(STORAGE_PREFIX, `${STORAGE_PREFIX}\uffff`));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 /**
  * Whether a CryptoKey survives a round trip through IndexedDB here. Safari keeps
  * one by wrapping it with a keychain key; where that is unavailable (seen in
@@ -91,10 +134,24 @@ function show(screen: "pair" | "unpaired" | "app" | "message", text?: string): v
   if (text !== undefined) $("message-text").textContent = text;
 }
 
+let statusState: "connecting" | "open" | "offline" = "connecting";
+let statusDetail = "";
+
 function setStatus(state: "connecting" | "open" | "offline", detail = ""): void {
+  statusState = state;
+  statusDetail = detail;
+  renderStatus();
+}
+
+function renderStatus(): void {
   const pill = $("status");
-  pill.dataset.state = state;
-  $("status-text").textContent = state === "open" ? "Connected" : state === "connecting" ? "Connecting…" : `Offline${detail ? ` · ${detail}` : ""}`;
+  pill.dataset.state = statusState;
+  // With several computers the pill always says which one this is.
+  const name = desktops.length > 1 ? desktops.find((desktop) => desktop.id === config?.agentId)?.name : undefined;
+  if (name) pill.dataset.named = "true";
+  else delete pill.dataset.named;
+  const text = statusState === "open" ? "Connected" : statusState === "connecting" ? "Connecting…" : `Offline${statusDetail ? ` · ${statusDetail}` : ""}`;
+  $("status-text").textContent = name ? (statusState === "open" ? name : `${name} · ${text}`) : text;
 }
 
 function defaultDeviceName(): string {
@@ -163,6 +220,129 @@ navigator.serviceWorker?.addEventListener("message", (event) => {
   }
 });
 
+// ---- the computers of the device account ----
+
+let desktops: DesktopEntry[] = [];
+let stored: StoredConfig | null = null;
+
+/** A small request to the connected computer, outside the app frame. */
+async function tunnelJson(path: string): Promise<unknown> {
+  if (tunnel?.state !== "open") return null;
+  const { head, body } = await tunnel.request({ method: "GET", url: path, headers: [["accept", "application/json"]] });
+  if (head.status !== 200) {
+    await body.cancel().catch(() => undefined);
+    return null;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > 64 * 1024) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ask the connected computer which computers share its device account. The answer
+ * is trusted as that computer is: it came through the encrypted session.
+ */
+async function refreshDesktops(): Promise<void> {
+  if (!config) return;
+  const asked = config.agentId;
+  let list: DesktopEntry[] | null = null;
+  try {
+    list = parseDesktopList(await tunnelJson("/api/relay/account"), asked);
+  } catch {
+    return;
+  }
+  if (config?.agentId !== asked) return;
+  if (!list) {
+    // A computer on its own (or one too old to answer): nothing to switch to from here.
+    // The list kept from before stays, so the others remain reachable.
+    return;
+  }
+  desktops = list;
+  const state = await dbRead<DesktopsState>(DESKTOPS_KEY);
+  await dbWrite(DESKTOPS_KEY, { list, storageOwner: state?.storageOwner ?? asked } satisfies DesktopsState);
+  renderStatus();
+  renderDesktops();
+}
+
+function renderDesktops(): void {
+  const container = $("desktops");
+  container.replaceChildren();
+  container.hidden = desktops.length < 2;
+  if (desktops.length < 2) return;
+  for (const desktop of desktops) {
+    const current = desktop.id === config?.agentId;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "desktop";
+    if (current) button.setAttribute("aria-current", "true");
+    const name = document.createElement("span");
+    name.className = "desktop-name";
+    name.textContent = desktop.name;
+    const state = document.createElement("span");
+    state.className = "desktop-state";
+    state.textContent = current ? "This one" : desktop.online ? "Online" : "Offline";
+    button.append(name, state);
+    button.disabled = current;
+    button.addEventListener("click", () => void switchDesktop(desktop));
+    container.append(button);
+  }
+}
+
+/** Open another computer of the account: same phone key, that computer's address and key. */
+async function switchDesktop(target: DesktopEntry): Promise<void> {
+  if (!stored || target.id === stored.agentId) return;
+  $("menu").hidden = true;
+  let desktopKey: Uint8Array;
+  try {
+    desktopKey = base64UrlDecode(target.noiseKey);
+  } catch {
+    return;
+  }
+  if (desktopKey.length !== 32) return;
+  // Stop the app first, so nothing it writes on the way out lands in the next computer's state.
+  ($("app-frame") as HTMLIFrameElement).src = "about:blank";
+  tunnel?.close();
+  await dbPut({ ...stored, agentId: target.id, desktopKey });
+  location.replace("/__shell/");
+}
+
+/**
+ * Before the app loads: make localStorage hold the state of the computer being
+ * opened, setting the previous computer's aside. Tab state (open tabs, the session
+ * in this tab) names sessions of the previous computer and is dropped.
+ */
+async function alignStorage(agentId: string): Promise<void> {
+  const state = await dbRead<DesktopsState>(DESKTOPS_KEY);
+  if (!state) return;
+  desktops = state.list;
+  if (state.storageOwner === agentId) return;
+  const incoming = await dbRead<Record<string, string>>(`${STORAGE_PREFIX}${agentId}`);
+  // Saved before anything is removed, so a page closed halfway loses nothing.
+  await dbWrite(`${STORAGE_PREFIX}${state.storageOwner}`, perDesktopState(localStorage));
+  swapStorage(localStorage, incoming);
+  await dbWrite(DESKTOPS_KEY, { list: state.list, storageOwner: agentId } satisfies DesktopsState);
+  await dbWrite(`${STORAGE_PREFIX}${agentId}`, null);
+  try { sessionStorage.clear(); } catch { /* storage disabled */ }
+}
+
 // ---- connection lifecycle ----
 
 let config: PhoneConfig | null = null;
@@ -183,6 +363,7 @@ async function connect(): Promise<void> {
     setStatus("open");
     navigator.serviceWorker.controller?.postMessage({ type: "pi-shell-ready" });
     for (const wake of waitingForTunnel.splice(0)) wake();
+    void refreshDesktops();
     next.onClose = (error) => {
       if (tunnel === next) tunnel = null;
       if (error.code === 4001) return showUnpaired();
@@ -203,7 +384,9 @@ async function connect(): Promise<void> {
 
 function showUnpaired(): void {
   setStatus("offline", "this phone was removed");
-  show("message", "This phone is no longer paired with your computer. Pair it again from Settings › Remote relay on the computer.");
+  show("message", desktops.length > 1
+    ? "This computer does not accept this phone. Choose another computer from the button in the corner, or pair again from Settings › Remote relay on the computer."
+    : "This phone is no longer paired with your computer. Pair it again from Settings › Remote relay on the computer.");
 }
 
 function scheduleReconnect(): void {
@@ -232,7 +415,8 @@ function initialPath(): string {
   return safeAppPath(new URLSearchParams(location.search).get("path") ?? "/");
 }
 
-async function startApp(stored: StoredConfig): Promise<void> {
+async function startApp(pairing: StoredConfig): Promise<void> {
+  stored = pairing;
   const privateKey = stored.devicePrivate instanceof CryptoKey
     ? stored.devicePrivate
     : stored.devicePrivateRaw ? (await keyPairFromPrivate(stored.devicePrivateRaw, false)).privateKey : null;
@@ -247,6 +431,9 @@ async function startApp(stored: StoredConfig): Promise<void> {
     device: { privateKey, publicKey: stored.devicePublic },
     deviceId: stored.deviceId,
   };
+  await alignStorage(stored.agentId);
+  renderStatus();
+  renderDesktops();
   show("app");
   $("status").hidden = false;
   await registerWorker();
@@ -317,6 +504,9 @@ async function runPairing(ticketText: string): Promise<void> {
         deviceId,
         pairedAt: new Date().toISOString(),
       };
+      // A new pairing starts over: the computers of the old one are not this one's.
+      const previous = await dbRead<DesktopsState>(DESKTOPS_KEY);
+      if (previous && !previous.list.some((desktop) => desktop.id === ticket.agentId)) await dbClearDesktops();
       await dbPut(stored);
       await startApp(stored);
     } catch (error) {
@@ -349,11 +539,14 @@ $("forget-button").addEventListener("click", async () => {
   if (!confirm("Unpair this phone? You will need to scan a new QR code on your computer.")) return;
   tunnel?.close();
   await dbPut(null);
+  await dbClearDesktops();
   location.replace("/__shell/");
 });
 $("status").addEventListener("click", () => {
   const menu = $("menu");
   menu.hidden = !menu.hidden;
+  // Who is online changes: ask again each time the menu opens.
+  if (!menu.hidden) void refreshDesktops();
 });
 $("reconnect-button").addEventListener("click", () => {
   $("menu").hidden = true;

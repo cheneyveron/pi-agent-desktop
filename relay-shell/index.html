@@ -42,6 +42,12 @@
   #menu[hidden] { display: none; }
   #menu button { font: inherit; text-align: left; color: var(--text); background: none; border: 0; border-radius: 8px; padding: 10px 12px; }
   #menu button.danger { color: var(--bad); }
+  #status[data-named] #status-text { display: inline; color: var(--text); }
+  #desktops { display: flex; flex-direction: column; padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+  #desktops[hidden] { display: none; }
+  #desktops button.desktop { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+  #desktops button.desktop[aria-current] { font-weight: 600; }
+  #desktops .desktop-state { color: var(--muted); font-size: 12px; font-weight: 400; }
 </style>
 </head>
 <body>
@@ -75,6 +81,7 @@
   </section>
   <button id="status" type="button" hidden data-state="connecting" aria-label="Connection"><span id="status-text">Connecting…</span></button>
   <div id="menu" hidden>
+    <div id="desktops" role="group" aria-label="Computers" hidden></div>
     <button id="reconnect-button" type="button">Reconnect</button>
     <button id="forget-button" class="danger" type="button">Unpair this phone</button>
   </div>

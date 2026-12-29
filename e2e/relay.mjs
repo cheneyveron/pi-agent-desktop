@@ -223,6 +223,7 @@ try {
   piServer?.kill();
   shellServer?.close();
   await relay?.close();
-  for (const dir of [agentDir, relayData, shellDir]) rmSync(dir, { recursive: true, force: true });
+  // A server that was just killed may still be writing: retry instead of failing a passed run.
+  for (const dir of [agentDir, relayData, shellDir]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.exitCode = failed ? 1 : 0;
 }
