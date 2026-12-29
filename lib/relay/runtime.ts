@@ -1,9 +1,10 @@
 import { defaultAgentDir as getAgentDir } from "../agent-dir";
 import { RelayConnector } from "./connector";
 import { hostname } from "node:os";
-import { parseDoc, readAccountState, readPendingJoin } from "./account";
+import { parseDoc, parseJoinToken, readAccountState, readPendingJoin, writePendingJoin } from "./account";
 import type { AccountSnapshot } from "./connector";
-import { agentIdFor, cleanDeviceName, loadOrCreateIdentity, readDevices, readRelayConfig, relayDir } from "./store";
+import { PeerProxy, rememberPeerPort, rememberedPeerPort } from "./peer-proxy";
+import { agentIdFor, cleanDeviceName, loadOrCreateIdentity, readDevices, readRelayConfig, relayDir, writeRelayConfig } from "./store";
 
 /**
  * The one relay connector of this server process, on globalThis so a hot
@@ -14,6 +15,7 @@ import { agentIdFor, cleanDeviceName, loadOrCreateIdentity, readDevices, readRel
 type RelayGlobal = typeof globalThis & {
   __piRelayConnector?: RelayConnector | null;
   __piRelayStarting?: Promise<RelayConnector | null>;
+  __piRelayPeers?: Map<string, Promise<PeerProxy>>;
 };
 const relayGlobal = globalThis as RelayGlobal;
 
@@ -101,4 +103,85 @@ export function accountVapidKeys(): { publicKey: string; privateKey: string } | 
   } catch {
     return null;
   }
+}
+
+/**
+ * Open another computer of this device account for the desktop window: a port on
+ * 127.0.0.1 whose requests travel to that computer through the encrypted relay
+ * (lib/relay/peer-proxy.ts). Null when it is not on the list, or the relay is off.
+ */
+export async function openRelayPeer(id: string): Promise<{ url: string; name: string } | null> {
+  const target = await getRelayConnector()?.peerTarget(id);
+  if (!target) return null;
+  const peers = relayGlobal.__piRelayPeers ??= new Map();
+  let opening = peers.get(id);
+  if (!opening) {
+    const dir = relayFilesDir();
+    opening = (async () => {
+      const proxy = new PeerProxy({
+        // Asked again for every connection: the list and the relay may have changed since.
+        target: async () => (await getRelayConnector()?.peerTarget(id)) ?? null,
+        preferredPort: rememberedPeerPort(dir, id),
+        log: (line) => console.log(line),
+      });
+      rememberPeerPort(dir, id, await proxy.listen());
+      return proxy;
+    })();
+    peers.set(id, opening);
+    opening.catch(() => { if (peers.get(id) === opening) peers.delete(id); });
+  }
+  const proxy = await opening;
+  return { url: `http://127.0.0.1:${proxy.port}/`, name: target.name };
+}
+
+export type JoinStart = "requested" | "invalid" | "already-joined";
+
+/**
+ * Ask to join the device account a join token names: point this computer at the
+ * token's relay and leave the request on disk for the connector, which sends it
+ * until a computer of the account answers. Nothing is trusted yet; that happens
+ * when one of them allows it.
+ */
+export function startJoinFromToken(tokenText: unknown, name: string): JoinStart {
+  const token = parseJoinToken(tokenText);
+  if (!token) return "invalid";
+  const dir = relayFilesDir();
+  if (readAccountState(dir)) return "already-joined";
+  // The token names the relay too, so a new computer needs nothing else.
+  const previous = readRelayConfig(dir);
+  writeRelayConfig(dir, {
+    enabled: true,
+    url: token.relayUrl,
+    entryUrl: token.entryUrl,
+    ...(previous?.url === token.relayUrl && previous.adminToken ? { adminToken: previous.adminToken } : {}),
+  });
+  writePendingJoin(dir, { account: token.account, joinSecret: token.joinSecret, name: cleanDeviceName(name), requestedAt: new Date().toISOString() });
+  return "requested";
+}
+
+/**
+ * A server without a window (Docker, a remote host) joins with
+ * PI_RELAY_JOIN_TOKEN: there is no local Settings page to paste the token into.
+ * It only asks; a computer already on the account still has to allow it. Read
+ * at startup, before the connector starts. PI_RELAY_COMPUTER_NAME names it on the list.
+ */
+export function applyJoinTokenFromEnvironment(env: NodeJS.ProcessEnv = process.env): JoinStart | "unset" | "pending" {
+  const text = env.PI_RELAY_JOIN_TOKEN?.trim();
+  // Out of the environment once read: every child process (the agent's shell, MCP
+  // servers) inherits it, and one `env` would put the token in a transcript.
+  delete env.PI_RELAY_JOIN_TOKEN;
+  if (!text) return "unset";
+  const token = parseJoinToken(text);
+  if (!token) {
+    console.error("[relay] PI_RELAY_JOIN_TOKEN is not a join token; copy it again from a computer of the device group.");
+    return "invalid";
+  }
+  const dir = relayFilesDir();
+  if (readAccountState(dir)) return "already-joined";
+  // Already asking with this token: keep the request (and its date) as it is.
+  const pending = readPendingJoin(dir);
+  if (pending?.account === token.account && pending.joinSecret === token.joinSecret) return "pending";
+  const result = startJoinFromToken(text, env.PI_RELAY_COMPUTER_NAME?.trim() || suggestedComputerName());
+  if (result === "requested") console.log("[relay] asked to join the device group from PI_RELAY_JOIN_TOKEN; allow this computer on one that is already in it.");
+  return result;
 }

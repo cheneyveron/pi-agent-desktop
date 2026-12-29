@@ -1,7 +1,7 @@
 import { configureHttpDispatcher, readHttpIdleTimeoutMs } from "@/lib/http-dispatcher";
 import { initializeNetworkProxy } from "@/lib/network-proxy";
 import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
-import { restartRelayFromConfig } from "@/lib/relay/runtime";
+import { applyJoinTokenFromEnvironment, restartRelayFromConfig } from "@/lib/relay/runtime";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { recordErrorValue, recordUsage } from "@/lib/telemetry/store";
 import { startTelemetryUploader, stopTelemetryForShutdown } from "@/lib/telemetry/uploader";
@@ -33,6 +33,12 @@ export function registerNodeInstrumentation(): void {
   // The relay connection (Settings › Remote relay) must also come up without a page:
   // a phone reaches this computer through it.
   if (process.env.PI_WEB_DISABLE_RELAY !== "1") {
+    // A server without a window asks to join its device group from the environment.
+    try {
+      applyJoinTokenFromEnvironment();
+    } catch (error) {
+      console.error("[relay] could not use PI_RELAY_JOIN_TOKEN:", error instanceof Error ? error.message : error);
+    }
     void restartRelayFromConfig().catch((error) => {
       console.error("[relay] could not start:", error instanceof Error ? error.message : error);
     });

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { isLocalRequest } from "@/lib/remote-access";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
-import { AccountError, parseJoinToken, readAccountState, writePendingJoin } from "@/lib/relay/account";
-import { getRelayConnector, relayFilesDir, restartRelayFromConfig, suggestedComputerName } from "@/lib/relay/runtime";
-import { cleanDeviceName, readRelayConfig, writeRelayConfig } from "@/lib/relay/store";
+import { AccountError, writePendingJoin } from "@/lib/relay/account";
+import { getRelayConnector, relayFilesDir, restartRelayFromConfig, startJoinFromToken, suggestedComputerName } from "@/lib/relay/runtime";
+import { cleanDeviceName } from "@/lib/relay/store";
 import { getOwnVapidKeys } from "@/lib/web-push";
 
 export const dynamic = "force-dynamic";
@@ -35,18 +35,9 @@ export async function POST(req: Request) {
     const connector = getRelayConnector();
 
     if (body.action === "join") {
-      const token = parseJoinToken(body.token);
-      if (!token) return NextResponse.json({ error: "This is not a join token. Copy it again from a computer on the account." }, { status: 400 });
-      if (readAccountState(dir)) return NextResponse.json({ error: "This computer is already on an account. Leave it first." }, { status: 409 });
-      // The token names the relay too, so a new computer needs nothing else.
-      const previous = readRelayConfig(dir);
-      writeRelayConfig(dir, {
-        enabled: true,
-        url: token.relayUrl,
-        entryUrl: token.entryUrl,
-        ...(previous?.url === token.relayUrl && previous.adminToken ? { adminToken: previous.adminToken } : {}),
-      });
-      writePendingJoin(dir, { account: token.account, joinSecret: token.joinSecret, name, requestedAt: new Date().toISOString() });
+      const started = startJoinFromToken(body.token, name);
+      if (started === "invalid") return NextResponse.json({ error: "This is not a join token. Copy it again from a computer on the account." }, { status: 400 });
+      if (started === "already-joined") return NextResponse.json({ error: "This computer is already on an account. Leave it first." }, { status: 409 });
       await restartRelayFromConfig();
       return NextResponse.json({ ok: true });
     }

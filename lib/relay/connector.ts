@@ -42,6 +42,7 @@ import { RELAY_DEVICE_HEADER, RELAY_MARK_HEADER, relayMarkSecret } from "./mark.
 import {
   HandshakeState,
   NoiseError,
+  base64UrlDecode,
   base64UrlEncode,
   keyPairFromPrivate,
   type KeyPair,
@@ -229,6 +230,9 @@ class PhoneSession {
    * it can go no further), so a phone counts as connected only after a valid frame.
    */
   pendingDevice: { id: string; name: string } | null = null;
+  /** Set when the other end is a computer of this account (not a phone): its id on the list. */
+  peerDesktop: string | null = null;
+  peerKey: string | null = null;
   readonly streams = new Map<number, Stream>();
   private receiveChain: Promise<void> = Promise.resolve();
   private sendChain: Promise<void> = Promise.resolve();
@@ -315,7 +319,7 @@ export class RelayConnector {
 
   status(): RelayStatus {
     let phones = 0;
-    for (const session of this.sessions.values()) if (session.deviceId) phones += 1;
+    for (const session of this.sessions.values()) if (session.deviceId && !session.peerDesktop) phones += 1;
     return { state: this.state, ...(this.error ? { error: this.error } : {}), agentId: this.agentId, phones };
   }
 
@@ -511,6 +515,7 @@ export class RelayConnector {
   private setAccount(state: AccountState | null): void {
     this.account = state;
     writeAccountState(this.options.dir, state);
+    this.dropStalePeers();
   }
 
   private setPendingJoin(join: PendingJoin | null): void {
@@ -638,9 +643,43 @@ export class RelayConnector {
     if (JSON.stringify(previous) !== JSON.stringify(next)) writeDevices(this.options.dir, next);
     const allowed = new Set(next.map((device) => device.id));
     for (const session of [...this.sessions.values()]) {
+      if (session.peerDesktop) continue;
       const id = session.deviceId ?? session.pendingDevice?.id;
       if (id && !allowed.has(id)) session.close("revoked");
     }
+  }
+
+  /** Another computer of this account, by the key it proves in a session; null for anyone else. */
+  private peerByNoiseKey(noiseKey: string): AccountDoc["desktops"][number] | null {
+    if (!this.account) return null;
+    return parseDoc(this.account.envelope.doc).desktops
+      .find((desktop) => desktop.noiseKey === noiseKey && desktop.id !== this.agentId) ?? null;
+  }
+
+  /** Close the sessions of computers that are no longer on the list (removed, or this computer left). */
+  private dropStalePeers(): void {
+    const listed = new Set(this.account ? parseDoc(this.account.envelope.doc).desktops.map((desktop) => `${desktop.id} ${desktop.noiseKey}`) : []);
+    for (const session of [...this.sessions.values()]) {
+      if (session.peerDesktop && !listed.has(`${session.peerDesktop} ${session.peerKey}`)) session.close("revoked");
+    }
+  }
+
+  /**
+   * What this computer needs to open an encrypted session to another computer of
+   * its account, the way a paired phone does: the other computer accepts the key
+   * because the signed list names it. Null when that computer is not on the list.
+   */
+  async peerTarget(id: string): Promise<{ relayUrl: string; agentId: string; desktopKey: Uint8Array; device: KeyPair; name: string } | null> {
+    if (!this.account || id === this.agentId) return null;
+    const desktop = parseDoc(this.account.envelope.doc).desktops.find((entry) => entry.id === id);
+    if (!desktop) return null;
+    return {
+      relayUrl: this.config.url,
+      agentId: desktop.id,
+      desktopKey: base64UrlDecode(desktop.noiseKey),
+      device: await this.staticKeyPair(),
+      name: desktop.name,
+    };
   }
 
   /** Put the phones this computer paired before it joined onto the shared list, once. */
@@ -893,7 +932,7 @@ export class RelayConnector {
       this.socket.send(out);
     }
     if (session.pairing) this.options.onChange?.();
-    if (session.deviceId) this.log(`phone ${session.deviceId} left: ${reason}`);
+    if (session.deviceId) this.log(`${session.peerDesktop ? "computer" : "phone"} ${session.peerDesktop ?? session.deviceId} left: ${reason}`);
     this.options.onChange?.();
   }
 
@@ -918,7 +957,7 @@ export class RelayConnector {
       clearTimeout(session.timer);
       this.touchDevice(id);
       this.authenticated(session);
-      this.log(`phone ${id} (${name}) connected`);
+      this.log(`${session.peerDesktop ? "computer" : "phone"} ${session.peerDesktop ?? id} (${name}) connected`);
       this.options.onChange?.();
     }
     if (!session.deviceId) {
@@ -954,11 +993,17 @@ export class RelayConnector {
         const phoneKey = state.remoteStatic!;
         const deviceId = deviceIdFor(phoneKey);
         const device = readDevices(this.options.dir).find((d) => d.id === deviceId && d.publicKey === base64UrlEncode(phoneKey));
-        if (!device) {
+        // Not a phone: another computer of the account may connect with the key the signed list gives it.
+        const peer = device ? null : this.peerByNoiseKey(base64UrlEncode(phoneKey));
+        if (!device && !peer) {
           return session.close("unknown device");
         }
         session.transport = await this.finish(state, session);
-        session.pendingDevice = { id: deviceId, name: device.name };
+        session.pendingDevice = { id: deviceId, name: device?.name ?? peer!.name };
+        if (peer) {
+          session.peerDesktop = peer.id;
+          session.peerKey = peer.noiseKey;
+        }
         return;
       }
       if (mode === MODE_PAIR) {
