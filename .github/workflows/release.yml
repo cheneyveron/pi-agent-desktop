@@ -182,37 +182,29 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.9.9
-
-            ### New
-
-            - **One sidebar for every computer.** The sidebar lists the projects and sessions of all computers in your device group. A project on another computer shows that computer's name; this computer's projects show none. Open a session there and the window switches to that computer at that session, keeping its place and size on screen. The phone page lists them the same way.
-            - **One set of models.** A computer can use another computer's sign-ins, API keys, custom models and default model (Settings › General › Remote relay › Models). Sign in and change models on that computer only. Subscription sign-ins stay on the computer that holds them, which has to be online for those models; API keys keep working while it is away.
+            ## Pi Agent Desktop 0.9.10
 
             ### Changed
 
-            - **Servers are reached through the device group.** Connecting to a server by its address (the "Backend connection" setting and its window) is removed. The switch menu lists this computer and the computers of the group. A server joins the group with `PI_RELAY_JOIN_TOKEN`.
-            - If the built-in server cannot start, the app now shows the error and quits instead of offering a remote address.
+            - **Shared models are one set for the whole device group.** In 0.9.9 a computer took its models from one other computer, and models could only be changed there. Now the group has one set: every computer holds the same API keys, custom models, enabled models and default model, and a change on any computer reaches the others. Computers that changed different things while apart both keep their change.
+            - **One switch for the group.** Settings › General › Remote relay › Shared models, on any computer, in its own window. The set starts from the models of the computer that turns it on; what only another computer has is added. Turning it off stops it for the group, and every computer keeps the keys and models it has.
+            - **Subscription sign-ins stay where you signed in.** A computer uses its own sign-in if it has one; otherwise it borrows the sign-in of a computer of the group that is online. To let a computer work alone, sign in on it too. Signing out of a borrowed sign-in signs out on the computer that holds it.
 
-            Every computer of the group needs this version for the shared sidebar and models, and the phone page has to be updated to it. The relay itself is unchanged since 0.9.8.
+            Every computer of the group needs this version to take part; one still on 0.9.9 is shown in Settings as not answering, and what it had chosen there ends with its own model choices put back. The phone page and the relay are unchanged since 0.9.9.
 
             Bundled components: pi 1.11.0, pi-web 0.15.0 with selected upstream fixes through 0.25.0.
 
             ---
 
-            ## Pi Agent Desktop 0.9.9
-
-            ### 新增
-
-            - **所有电脑共用一个侧栏。** 侧栏会列出设备组里所有电脑的项目和会话。其他电脑上的项目名旁边带电脑名，本机的不带。点开其他电脑上的会话，窗口会切到那台电脑并直接打开该会话，位置和大小保持不变。手机页面也是同样的列表。
-            - **共用一套模型。** 一台电脑可以改用另一台电脑的登录、API key、自定义模型和默认模型（设置 › 常规 › 远程中继 › 模型）。之后登录和模型只在那台电脑上修改。订阅登录留在持有它的电脑上，使用这些模型时那台电脑需要在线；API key 在它离线时仍然可用。
+            ## Pi Agent Desktop 0.9.10
 
             ### 变更
 
-            - **服务器通过设备组访问。** 按地址连接服务器的功能（“后端连接”设置及其窗口）已移除。切换菜单只列出本机和组里的电脑；服务器用 `PI_RELAY_JOIN_TOKEN` 入组。
-            - 内置服务无法启动时，应用现在显示错误后退出，不再提供填写远端地址的入口。
+            - **共用模型改为整个设备组共用一份。** 0.9.9 里是一台电脑改用另一台电脑的模型，并且只能在那台电脑上修改。现在设备组只有一份：每台电脑的 API key、自定义模型、启用的模型和默认模型都相同，在任何一台上修改都会同步到其他电脑。几台电脑在互相连不上时各自改了不同的项，重新连上后都会保留。
+            - **全组一个开关。** 设置 › 常规 › 远程中继 › 共用模型，在任意一台电脑自己的窗口里开关。以打开开关的那台电脑现有的模型为准，其他电脑独有的会并入。关闭后全组停止同步，每台电脑保留当时已有的 key 和模型。
+            - **订阅登录留在登录的那台电脑上。** 一台电脑有自己的登录就用自己的；没有的，借用组里在线电脑的登录。想让某台电脑独立工作，在它上面也登录一次。在借用的电脑上登出，会登出持有登录的那台电脑。
 
-            共用侧栏和模型需要组里每台电脑都升级到这一版，手机页面也要更新。中继本身自 0.9.8 起没有变化。
+            组里每台电脑都要升级到这一版才参与；仍在 0.9.9 的电脑会在设置里显示为没有应答，它之前选用的另一台电脑的模型会结束，并恢复它自己的模型选择。手机页面和中继自 0.9.9 起没有变化。
 
             内置组件版本：pi 1.11.0、pi-web 0.15.0（含上游至 0.25.0 的部分修复）。
           releaseDraft: true
