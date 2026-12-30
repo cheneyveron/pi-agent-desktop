@@ -12349,17 +12349,10 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   padding: 10px 14px 0;
 }
 
-/* Which computer's models this one uses: the choice sits under its explanation,
-   as wide as the row. Beside it, the select (full width by default) would leave
-   the text a column one character wide. */
-.settings-option.relay-models {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.relay-models > .relay-models-select {
-  align-self: stretch;
+/* Settings › Models while the device group shares its models: each borrowed
+   sign-in on a line of its own under the sentence. */
+.shared-models-banner-line {
+  display: block;
 }
 
 /* Joining or starting a device group: the name, the token, then the two actions. */

@@ -223,57 +223,63 @@ try {
   assert.equal((await laptop.api(`/api/relay/peers/${miniId}/x/_next/static/x.js`)).status, 404, "only the API");
   assert.equal((await laptop.api(`/api/relay/peers/${"x".repeat(22)}/x/api/sessions`)).status, 404);
   // Forwarded, the call is a remote one there: what only the other computer's own window may do stays refused.
-  const viaForward = await laptop.api(`/api/relay/peers/${miniId}/x/api/models/source`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: laptopId }) });
+  const viaForward = await laptop.api(`/api/relay/peers/${miniId}/x/api/models/sharing`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: true }) });
   assert.equal(viaForward.status, 403, JSON.stringify(viaForward.body));
   step("one computer answers API calls for another, as a remote and never for its relay routes");
 
-  // One set of models: the second computer takes the first one's.
+  // One set of models for the group. It is turned on from the computer that has none of its own.
   const miniModels = () => mini.api(`/api/models?cwd=${encodeURIComponent(join(mini.dir, "proj-beta"))}`).then((r) => r.body);
   const hasGateway = (models) => models.modelList.some((model) => model.provider === "e2e-gateway" && model.id === "e2e-model");
+  const sharing = (who) => who.api("/api/models/sharing").then((r) => r.body);
+  const setSharing = (who, on) => who.api("/api/models/sharing", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) });
+  const fileOf = (who, name) => existsSync(join(who.dir, name)) ? readFileSync(join(who.dir, name), "utf8") : "";
+  const signedIn = (who) => who.api("/api/auth/providers").then((r) => r.body.oauthProviders.find((provider) => provider.id === "anthropic")?.loggedIn);
   assert.equal(hasGateway(await miniModels()), false);
   const ownProviders = (await mini.api("/api/auth/providers")).body;
   assert.equal(ownProviders.apiKeyProviders.find((provider) => provider.id === "openrouter")?.configured, false);
   assert.equal(ownProviders.oauthProviders.find((provider) => provider.id === "anthropic")?.loggedIn, false);
-  assert.equal((await mini.api("/api/models/source")).body.source, null);
-  assert.deepEqual((await mini.api("/api/models/source")).body.computers.map((c) => [c.name, c.online]), [["Laptop", true]]);
-  // A computer's sign-ins and keys are for the servers of its group: not for a page, here or through another computer.
+  assert.equal((await sharing(mini)).on, false);
+  assert.deepEqual((await sharing(mini)).computers.map((c) => [c.name, c.online]), [["Laptop", true]]);
+  // What the computers of a group tell each other is not for a page, here or through another computer.
   assert.equal((await laptop.api("/api/models/shared")).status, 404);
   assert.equal((await fetch(`${opened.body.url}api/models/shared`)).status, 404);
   assert.equal((await laptop.api(`/api/relay/peers/${miniId}/x/api/models/shared`)).status, 404);
-  const setSource = (who, source) => who.api("/api/models/source", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) });
-  assert.equal((await setSource(mini, "x".repeat(22))).status, 404);
-  const following = await setSource(mini, laptopId);
-  assert.equal(following.status, 200, JSON.stringify(following.body));
-  assert.deepEqual([following.body.source.name, following.body.source.online, following.body.error], ["Laptop", true, null]);
-  const shared = await miniModels();
-  assert.equal(hasGateway(shared), true, "the first computer's own provider is offered on the second");
-  assert.deepEqual(shared.defaultModel, { provider: "e2e-gateway", modelId: "e2e-model" });
-  // The settings show the first computer's sign-in and key as this computer's state.
+  assert.equal((await laptop.post("/api/models/shared/sign-out", { provider: "anthropic" })).status, 404);
+  assert.equal((await laptop.api(`/api/relay/peers/${miniId}/x/api/models/shared/store`)).status, 404);
+
+  const turnedOn = await setSharing(mini, true);
+  assert.equal(turnedOn.status, 200, JSON.stringify(turnedOn.body));
+  assert.equal(turnedOn.body.on, true);
+  // The first computer hears of it and adds what only it has; that reaches the second.
+  await waitFor(async () => (await sharing(laptop)).on, "the first computer to hear that the group shares its models", 60_000);
+  await waitFor(async () => hasGateway(await miniModels()), "the first computer's provider to reach the second", 60_000);
+  assert.deepEqual((await miniModels()).defaultModel, { provider: "e2e-gateway", modelId: "e2e-model" });
+  await waitFor(() => signedIn(mini), "the second computer to borrow the first one's sign-in", 60_000);
+  // The settings show the group's key and the borrowed sign-in as this computer's state, without the secrets.
   const providers = (await mini.api("/api/auth/providers")).body;
   assert.equal(providers.apiKeyProviders.find((provider) => provider.id === "openrouter")?.configured, true);
-  assert.equal(providers.oauthProviders.find((provider) => provider.id === "anthropic")?.loggedIn, true);
   assert.doesNotMatch(JSON.stringify(providers), /sk-e2e-laptop|access-e2e/);
-  const kept = readFileSync(join(mini.dir, "pi-web", "shared-models", "credentials.json"), "utf8");
-  assert.match(kept, /sk-e2e-laptop/);
-  assert.match(kept, /access-e2e/);
-  assert.doesNotMatch(kept, /REFRESH-E2E/, "the refresh token stays on the computer that holds the sign-in");
-  assert.equal(existsSync(join(mini.dir, "auth.json")) && /sk-e2e-laptop|access-e2e/.test(readFileSync(join(mini.dir, "auth.json"), "utf8")), false, "nothing is written into the second computer's own auth.json");
-  // While it follows, its models are changed on the other computer only.
-  assert.equal((await mini.post("/api/auth/api-key/openrouter", { apiKey: "sk-other" })).status, 409);
-  assert.equal((await mini.api("/api/models/default", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: { provider: "e2e-gateway", modelId: "e2e-model" } }) })).status, 409);
-  assert.equal((await mini.api("/api/models-config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providers: {} }) })).status, 409);
+  assert.deepEqual((await sharing(mini)).borrowed, [{ provider: "anthropic", computer: "Laptop", online: true }]);
+  assert.deepEqual((await sharing(laptop)).borrowed, []);
+  // The group's key is in the second computer's own file; a sign-in never is, and its refresh token is nowhere.
+  assert.match(fileOf(mini, "auth.json"), /sk-e2e-laptop/);
+  assert.doesNotMatch(fileOf(mini, "auth.json"), /access-e2e|REFRESH-E2E/);
+  assert.match(fileOf(mini, "pi-web/shared-models/sign-ins.json"), /access-e2e/);
+  assert.doesNotMatch(fileOf(mini, "pi-web/shared-models/sign-ins.json") + fileOf(mini, "pi-web/shared-models.json"), /REFRESH-E2E/, "the refresh token stays on the computer that signed in");
   const shownConfig = (await mini.api("/api/models-config")).body;
-  assert.ok(shownConfig.providers["e2e-gateway"], "the settings show the other computer's providers");
+  assert.ok(shownConfig.providers["e2e-gateway"], "the settings show the group's providers");
   assert.doesNotMatch(JSON.stringify(shownConfig), /sk-gateway-laptop/);
-  // A computer that follows has no models of its own to give, so the two cannot follow each other.
-  assert.equal((await setSource(laptop, miniId)).status, 409);
-  // A change on the first computer reaches the second.
+  // Either computer changes the set. On the second, through its settings: a key.
+  assert.equal((await mini.post("/api/auth/api-key/openrouter", { apiKey: "sk-from-mini" })).status, 200);
+  await waitFor(async () => /sk-from-mini/.test(fileOf(laptop, "auth.json")), "the key changed on the second computer to reach the first", 60_000);
+  assert.match(fileOf(laptop, "auth.json"), /REFRESH-E2E/, "the first computer's sign-in is as it was");
+  // On the first, straight in its files, as the pi CLI writes them.
   writeFileSync(join(laptop.dir, "settings.json"), JSON.stringify({ defaultProvider: "e2e-gateway", defaultModel: "e2e-model", defaultThinkingLevel: "low" }));
   await waitFor(async () => {
-    await mini.api("/api/models/source");
-    return JSON.parse(readFileSync(join(mini.dir, "settings.json"), "utf8")).defaultThinkingLevel === "low";
+    await sharing(mini);
+    return JSON.parse(fileOf(mini, "settings.json") || "{}").defaultThinkingLevel === "low";
   }, "the first computer's new default to reach the second", 60_000);
-  step("the second computer uses the first one's keys, sign-in and models, without its refresh token");
+  step("the group shares one set of models: turned on and changed from either computer, sign-ins borrowed without a refresh token");
 
   for (const engine of engines) {
     console.log(`[${engine}]`);
@@ -386,19 +392,20 @@ try {
       assert.equal((await miniProject.locator(".sidebar-project-tree-count").innerText()).trim(), "(1)");
       await miniProject.locator(".sidebar-project-tree-row-main").click();
 
-      // Settings › General › Remote relay: the Models row reads as a row. Its explanation keeps
-      // the width of the row and the choice sits under it (beside it, the full-width select
-      // left the text a column one character wide).
+      // Settings › General › Remote relay: one switch for the group's models, on, beside its explanation.
       const dialog = await openSettingsSection(view, "General");
       const modelsRow = dialog.locator(".relay-models");
       await modelsRow.scrollIntoViewIfNeeded();
+      const toggle = modelsRow.getByRole("switch");
+      assert.equal(await toggle.getAttribute("aria-checked"), "true");
+      assert.equal(await toggle.isDisabled(), false, "any computer of the group may turn it off, in its own window");
       const rowBox = await modelsRow.boundingBox();
       const textBox = await modelsRow.locator(".settings-option-text").boundingBox();
       const titleBox = await modelsRow.locator(".settings-option-title").boundingBox();
-      const selectBox = await modelsRow.locator(".relay-models-select").boundingBox();
-      assert.ok(textBox.width > rowBox.width * 0.8, `the explanation is ${textBox.width}px wide in a row of ${rowBox.width}px`);
-      assert.ok(titleBox.height < 30, `the title "Models" wraps: ${titleBox.height}px high`);
-      assert.ok(selectBox.y >= textBox.y + textBox.height, "the choice sits under its explanation");
+      const toggleBox = await toggle.boundingBox();
+      assert.ok(textBox.width > rowBox.width * 0.6, `the explanation is ${textBox.width}px wide in a row of ${rowBox.width}px`);
+      assert.ok(titleBox.height < 30, `the title wraps: ${titleBox.height}px high`);
+      assert.ok(toggleBox.x >= textBox.x + textBox.width - 1, "the switch sits beside its explanation");
       await view.screenshot({ path: join(out, `${engine}-settings-models.png`) });
       await view.keyboard.press("Escape");
 
@@ -508,7 +515,7 @@ try {
     assert.equal((await fromPhone("/api/relay/account/requests/anything", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "approve" }) })).status, 403);
     assert.equal((await fromPhone("/api/relay")).body.account.joinToken, undefined, "the join token never leaves the computer");
     assert.equal((await fromPhone(`/api/relay/peers/${miniId}`, { method: "POST" })).status, 403, "a phone cannot open ports on a computer");
-    assert.equal((await fromPhone("/api/models/source", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: null }) })).status, 403, "nor change whose models a computer uses");
+    assert.equal((await fromPhone("/api/models/sharing", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: false }) })).status, 403, "nor turn the group's shared models on or off");
     step("the account stays local-only: a phone cannot join, remove or approve computers");
 
     assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
@@ -523,15 +530,22 @@ try {
     await browser.close();
   }
 
-  // Back to its own models: what it had chosen before comes back, and the copy is gone.
-  assert.equal((await setSource(mini, null)).status, 200);
-  assert.equal((await mini.api("/api/models/source")).body.source, null);
-  assert.equal(hasGateway(await miniModels()), false);
+  // A sign-in the second computer borrows is the group's: signing out there signs out where it lives.
+  assert.equal((await mini.post("/api/auth/logout/anthropic", {})).status, 200);
+  assert.doesNotMatch(fileOf(laptop, "auth.json"), /REFRESH-E2E|access-e2e/);
+  await waitFor(async () => !(await signedIn(mini)) && !(await signedIn(laptop)), "both computers to be signed out", 60_000);
+  assert.deepEqual((await sharing(mini)).borrowed, []);
+  // Turned off from the other computer, for the whole group. Each keeps the keys and models it has.
+  assert.equal((await setSharing(laptop, false)).status, 200);
+  await waitFor(async () => (await sharing(mini)).on === false, "the second computer to hear that the group stopped sharing", 60_000);
+  assert.equal(hasGateway(await miniModels()), true, "what the set gave it stays its own");
   assert.equal(existsSync(join(mini.dir, "pi-web", "shared-models")), false);
-  const restored = JSON.parse(readFileSync(join(mini.dir, "settings.json"), "utf8"));
-  assert.deepEqual([restored.defaultProvider, restored.defaultModel, restored.enabledModels], [undefined, undefined, undefined]);
+  assert.doesNotMatch(fileOf(mini, "pi-web/shared-models.json"), /sk-/, "what it keeps of a set that is over holds no key");
   assert.equal((await mini.post("/api/auth/api-key/openrouter", { apiKey: "sk-mini-own" })).status, 200);
-  step("back on its own models, the second computer's earlier choices return");
+  await sharing(laptop);
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  assert.doesNotMatch(fileOf(laptop, "auth.json"), /sk-mini-own/, "nothing travels any more");
+  step("signed out for the whole group from a borrowing computer; sharing stopped from the other, and each keeps its files");
 
   // A server without a window: the join token arrives in its environment, and it
   // still waits for a computer of the group to allow it.

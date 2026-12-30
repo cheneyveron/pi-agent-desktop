@@ -4,7 +4,7 @@ import { mergeStoredLiteralApiKeys, redactModelsJson } from "@/lib/models-config
 import { ContextWindowError, normalizeContextWindowOverrides } from "@/lib/model-context";
 import { checkProviderEntries, ProviderEntryError } from "@/lib/model-provider-check";
 import { checkImageMaxBytes, ImageMaxBytesError } from "@/lib/model-image-limits";
-import { sharedModelsWriteBlock } from "@/lib/shared-models-server";
+import { sharedModelsChangedHere } from "@/lib/shared-models-server";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +22,6 @@ export async function GET() {
 }
 
 export async function PUT(req: Request) {
-  const sharedBlock = sharedModelsWriteBlock();
-  if (sharedBlock) return sharedBlock;
   try {
     const body = await req.json() as Record<string, unknown>;
     const existing = readModelsConfig();
@@ -40,6 +38,7 @@ export async function PUT(req: Request) {
     checkProviderEntries(config);
     checkImageMaxBytes(config);
     writeModelsConfig(config);
+    sharedModelsChangedHere();
     return NextResponse.json({ success: true });
   } catch (error) {
     if (error instanceof ContextWindowError || error instanceof ProviderEntryError || error instanceof ImageMaxBytesError) {

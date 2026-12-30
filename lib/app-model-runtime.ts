@@ -1,6 +1,10 @@
-import { join, resolve } from "node:path";
-import { getAgentDir, ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, type CreateModelRuntimeOptions } from "@earendil-works/pi-coding-agent";
+import { fileCredentialStore } from "./provider-credential-store";
 import { sharedModels } from "./shared-models-server";
+
+const FRESH_MS = 60_000;
+const STALE_MS = 5 * 60_000;
+const WAIT_WHEN_STALE_MS = 4_000;
 
 /**
  * Built-in providers this app must not offer.
@@ -21,24 +25,24 @@ const EXCLUDED_BUILTIN_PROVIDERS = ["google-ai-ultra"];
  * Stored credentials are not touched: the pi CLI may share the agent folder.
  */
 /**
- * While this computer takes its models from another computer of its device
- * group (lib/shared-models.ts), every runtime reads that computer's sign-ins,
- * keys and models.json instead of this computer's own. A caller that brings its
- * own credential store, or a models.json outside the agent folder (a draft
- * being tested), keeps it.
+ * While the device group shares its models (lib/shared-models.ts), this
+ * computer's own files hold the group's keys and models, and every runtime
+ * reads the sign-ins borrowed from other computers behind its own auth.json. A
+ * caller that brings its own credential store keeps it.
  */
-async function withSharedModels<T extends Pick<CreateModelRuntimeOptions, "credentials" | "authPath" | "modelsPath" | "modelsStorePath">>(options: T): Promise<T> {
+async function withSharedModels<T extends Pick<CreateModelRuntimeOptions, "credentials" | "authPath">>(options: T): Promise<T> {
   const shared = sharedModels();
-  if (!shared.state()) return options;
-  // What is on disk answers at once; a fresher answer is fetched alongside.
-  if (shared.hasCopy()) void shared.sync(60_000);
-  else await shared.sync(60_000);
-  const ownModels = options.modelsPath === undefined || (typeof options.modelsPath === "string" && resolve(options.modelsPath) === resolve(join(getAgentDir(), "models.json")));
-  return {
-    ...options,
-    ...(options.credentials ? {} : { credentials: shared.credentialStore() }),
-    ...(ownModels ? { modelsPath: shared.modelsPath, modelsStorePath: options.modelsStorePath ?? shared.modelsStorePath } : {}),
-  };
+  if (!shared.isOn()) {
+    // Another computer may have started sharing: asked alongside, never waited for.
+    void shared.sync(FRESH_MS);
+    return options;
+  }
+  // What is on disk answers at once; after a long gap (a restart, a night
+  // asleep) the others are asked first, briefly, so a change made meanwhile is here.
+  const round = shared.sync(FRESH_MS);
+  if (shared.staleness() > STALE_MS) await Promise.race([round, new Promise((resolve) => setTimeout(resolve, WAIT_WHEN_STALE_MS).unref())]);
+  if (options.credentials || !shared.isOn()) return options;
+  return { ...options, credentials: shared.credentialStore(fileCredentialStore(options.authPath)) };
 }
 
 export async function createAppModelRuntime(

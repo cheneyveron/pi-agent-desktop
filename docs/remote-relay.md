@@ -317,49 +317,76 @@ the call is a relay request from a computer of its group: never local.
 
 ### Shared models
 
-A computer can take its models from another computer of its group (Settings › Remote
-relay, **Models**): that computer's sign-ins and API keys, its custom providers
-(`models.json`), its downloaded catalogs, and which models are enabled and the default.
-The choice is per computer and made on that computer; the other one stays the only
-place where models are changed (`lib/shared-models.ts`).
+A device group can share one set of models (Settings › Remote relay, **Shared models**):
+the API keys, the custom providers (`models.json`), the downloaded catalogs, which
+models are enabled and the default. It is one switch for the whole group, turned on or
+off on any of its computers, and from then on every computer holds the same set in its
+own files and a change made on any of them reaches the others (`lib/shared-models.ts`).
+No computer is the source.
 
+- **Each value carries who set it last.** What a computer knows of the set is a list of
+  items (`key:<provider>`, `models`, `store`, `default`, `thinking`, `enabled`), each
+  with a counter and the computer that set it; where two computers meet, the later item
+  wins, value by value. So two computers that changed different things while apart both
+  keep their change, and for the same value the later change stands. A removed value is
+  an item too, so a key removed on one computer is removed on the others.
+- **A change here is whatever differs from last time.** Nothing writes "to the set":
+  the routes, the settings and the `pi` CLI change this computer's files as before. A
+  round compares the files with what they were when it last looked (`seen`) and stamps
+  what differs; what the other computers set later is written into the files.
+- **A round** asks every online computer of the group for what it knows
+  (`GET /api/models/shared`), merges, writes, and tells a computer that lacks something
+  to ask now (`POST /api/models/shared`). Rounds run when models are used (at most once
+  a minute), when Settings open, right after a change on this computer, and when told.
+  A computer that was away catches up the next time it uses a model.
+- **Joining a set.** A computer that comes to a set that exists (or to one started
+  again) takes the set's values where it has them and adds what only this computer has;
+  the computer that turns sharing on starts the set with its own files. What the set
+  replaced on a computer that came to it is kept in
+  `pi-web/shared-models-replaced.json`. Turning it off stops it for the group: every
+  computer keeps the keys and models it has then.
 - **Sign-ins are not copied.** Refresh tokens of the subscription sign-ins are
-  single-use: two computers refreshing would sign each other out. The computer that
-  holds the sign-in keeps refreshing it and hands out the current access token
-  (`GET /api/models/shared`, refreshed first when less than 20 minutes remain). The
-  follower never receives a refresh token and asks again before its token runs out: the
-  model runtime's credential store is replaced (`credentialStore()`), and the SDK's
-  "refresh under the lock" call becomes "ask the other computer".
-- **Only the servers of the group may ask.** `/api/models/shared` answers only a
-  request the connector marked as coming from a computer of the list
+  single-use: two computers refreshing would sign each other out. A computer uses its
+  own sign-in where it has one. Where it has none, it borrows the current access token
+  from a computer of the group that is signed in and online (sent with the answer above,
+  renewed first when less than 20 minutes remain), keeps it under
+  `<agent dir>/pi-web/shared-models/sign-ins.json`, and asks again before it runs out:
+  the model runtime's credential store is this computer's `auth.json` with the borrowed
+  sign-ins behind it (`credentialStore()`), and for a borrowed one the SDK's "refresh
+  under the lock" call becomes "ask that computer". A borrower never receives a refresh
+  token and lends nothing on. With that computer away, a borrowed sign-in works until
+  its token runs out; then the request fails naming the computer, and signing in on
+  this computer makes it independent. Signing out of a borrowed sign-in signs out on
+  the computer that holds it (`POST /api/models/shared/sign-out`).
+- **A sign-in stands in front of the group's key.** On a computer signed in to a
+  provider, `auth.json` holds the sign-in, not the group's API key for it. That is not
+  a removal for the others, and the key comes back when the computer signs out.
+- **Only the servers of the group may ask.** `/api/models/shared` and the routes under
+  it answer only a request the connector marked as coming from a computer of the list
   (`relayPeerOf()`, `lib/relay/mark.ts`; a phone's session has no such mark, and a client
   header of that name is dropped). The forwarding route and the local port for another
-  computer both refuse the path, so no page reads another computer's keys, on a computer
-  or a phone.
-- What arrives is kept under `<agent dir>/pi-web/shared-models/` (private files), so a
-  restart does not need the other computer. API keys keep working while it is away;
-  a sign-in works until its access token runs out, then the request fails naming the
-  computer that holds it.
-- `createAppModelRuntime()` is where it takes effect, for every runtime in the app. The
-  enabled models and the default are written into this computer's `settings.json` (pi
-  reads them there), and its own values are put back when it stops following.
-- While following, the routes that change models here answer 409 (API keys, sign in and
-  out, `models.json`, default, enabled models, catalog refresh), and Settings › Models
-  shows the other computer's configuration with a note.
-- A computer that follows has no models of its own to give, so chains and loops are
-  refused.
+  computer both refuse the paths, so no page reads another computer's keys, on a
+  computer or a phone. The switch itself (`PUT /api/models/sharing`) is for a computer's
+  own window, like the group's other settings.
+- `createAppModelRuntime()` is where the borrowed sign-ins take effect, for every
+  runtime in the app; everything else is in the files pi reads anyway, so the `pi` CLI
+  on that computer sees the group's keys and models too.
 
 Limits: a key written as an environment variable or a command (`$NAME`, `!command`) and
 a provider at a `localhost` address only work on the computer they were written for; the
-standalone `pi` CLI on the follower still reads its own files; sessions already open keep
-the runtime they started with.
+`pi` CLI does not see borrowed sign-ins; sessions already open keep the runtime they
+started with; a computer on 0.9.9 does not take part (it is named in Settings as not
+answering) and what it had chosen there, to use one other computer's models, ends with
+its own choices put back.
 
-Verified by `lib/shared-models.test.mjs`, `lib/shared-models-runtime.test.mjs` (the
-SDK's real model runtime on another computer's credentials: renewal, expiry with the
-other computer away), `lib/relay/peer-forward.test.mjs`, `lib/peer-projects.test.mjs`,
+Verified by `lib/shared-models.test.mjs` (computers changing the set together and
+apart), `lib/shared-models-runtime.test.mjs` (the SDK's real model runtime on this
+computer's real files with a borrowed sign-in: renewal, expiry with the other computer
+away), `lib/relay/peer-forward.test.mjs`, `lib/peer-projects.test.mjs`,
 `lib/computer-host.test.mjs` and `e2e/relay-account.mjs` (the merged sidebar in a
-desktop window, in the window for another computer and on a phone; one computer
-following the other's models and going back).
+desktop window, in the window for another computer and on a phone; the set turned on
+from the computer with no models, changed from either, a sign-in borrowed and signed
+out from the borrower, and turned off from the other).
 The window swap was run with the real app (debug build, 2026-12-29) against three Pi
 servers and a relay, replaying a page's requests with `PI_DESKTOP_BACKEND_SCRIPT`
 (`open:id=…&path=…`, `frame:<x>x<y>x<width>x<height>`): a session of another computer,

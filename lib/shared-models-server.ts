@@ -1,24 +1,30 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { Credential } from "@earendil-works/pi-ai";
+import { writePrivateFileAtomicSync } from "./atomic-file";
 import { invalidateModelsCache } from "./models-cache";
+import { applyStoredApiKeys, removeStoredCredentialIfType } from "./provider-credential-store";
+import { readAccountState } from "./relay/account";
 import { relayPeerOf } from "./relay/mark";
-import { fetchRelayPeerJson, getRelayConnector, suggestedComputerName } from "./relay/runtime";
+import { fetchRelayPeerJson, getRelayConnector, relayFilesDir, requestRelayPeer, suggestedComputerName } from "./relay/runtime";
 import {
   parseModelSettings,
   sha256,
-  shareableCredential,
+  shareableSignIn,
   SharedModels,
+  type LocalModelFiles,
+  type LocalModels,
   type ModelSettings,
-  type SharedModelsBundle,
+  type SharedGroup,
 } from "./shared-models";
 
 /**
- * `SharedModels` wired to this server: the relay for asking the other computer,
- * pi's settings file for the enabled models and the default. On globalThis so
- * the route handlers and the model runtime (separate module instances in one
- * process) share what was fetched.
+ * `SharedModels` wired to this server: the relay for asking the other computers
+ * of the device group, and this computer's own auth.json, models.json,
+ * models-store.json and settings.json as the files the set lives in. On
+ * globalThis so the route handlers and the model runtime (separate module
+ * instances in one process) share one.
  */
 
 declare global {
@@ -41,10 +47,9 @@ async function writeGlobalModelSettings(agentDir: string, settings: ModelSetting
   const manager = SettingsManager.create(agentDir, agentDir);
   const loadError = manager.drainErrors().find((entry) => entry.scope === "global");
   if (loadError) throw loadError.error;
-  // All four keys, every time: a key the other computer does not set (or this one
-  // did not, when going back) must leave the file, or the last value would stay.
-  // The setters store what they are given, and an undefined field is dropped when
-  // the file is written.
+  // All four keys, every time: a key the set does not have must leave the file,
+  // or the last value would stay. The setters store what they are given, and an
+  // undefined field is dropped when the file is written.
   manager.setDefaultProvider(settings.defaultProvider as string);
   manager.setDefaultModel(settings.defaultModel as string);
   manager.setDefaultThinkingLevel(settings.defaultThinkingLevel as Parameters<SettingsManager["setDefaultThinkingLevel"]>[0]);
@@ -52,55 +57,6 @@ async function writeGlobalModelSettings(agentDir: string, settings: ModelSetting
   await manager.flush();
   const errors = manager.drainErrors();
   if (errors.length > 0) throw errors[0].error;
-}
-
-export function sharedModels(): SharedModels {
-  return globalThis.__piWebSharedModels ??= new SharedModels({
-    dir: join(getAgentDir(), "pi-web"),
-    fetchBundle: (source) => fetchRelayPeerJson(source, "/api/models/shared", { timeoutMs: 20_000, maxBytes: 8 * 1024 * 1024 }),
-    fetchStore: async (source) => {
-      const answer = await fetchRelayPeerJson(source, "/api/models/shared/store", { timeoutMs: 60_000, maxBytes: 2 * MAX_FILE });
-      return isRecord(answer) && typeof answer.text === "string" ? answer.text : null;
-    },
-    readSettings: () => globalModelSettings(getAgentDir()),
-    writeSettings: (settings) => writeGlobalModelSettings(getAgentDir(), settings),
-    changed: (kind) => {
-      invalidateModelsCache();
-      // The shared runtime keeps the paths it was built with; only a change of
-      // mode moves them (a rebuild runs every extension, so not for new data).
-      if (kind === "mode") globalThis.__piWebSharedModelRuntime = undefined;
-    },
-  });
-}
-
-/** The 409 for a route that would change models here while they come from another computer; null otherwise. */
-export function sharedModelsWriteBlock(): Response | null {
-  const state = sharedModels().state();
-  if (!state) return null;
-  return Response.json(
-    {
-      error: `This computer takes its models from ${state.sourceName || "another computer"}. Change them there, or switch back to this computer's own models in Settings.`,
-      sharedModelsSource: state.source,
-    },
-    { status: 409, headers: { "Cache-Control": "no-store" } },
-  );
-}
-
-/** For the two routes that give this computer's models away: who may ask, and that it has models of its own to give. */
-export function sharedModelsRefusal(req: Request): Response | null {
-  // Only another computer of the device group, through its encrypted session:
-  // never a page, a phone, or anything on this computer (lib/relay/mark.ts).
-  if (!relayPeerOf(req)) return Response.json({ error: "Not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
-  // A computer that takes its models from elsewhere has none of its own to pass
-  // on, and passing on another computer's would hide where a sign-in lives.
-  const state = sharedModels().state();
-  if (state) {
-    return Response.json(
-      { error: `This computer takes its models from ${state.sourceName || "another computer"}. Choose that computer instead.`, follows: state.source },
-      { status: 409, headers: { "Cache-Control": "no-store" } },
-    );
-  }
-  return null;
 }
 
 function readText(path: string): string | null {
@@ -124,17 +80,61 @@ function storedCredentials(authPath: string): Record<string, unknown> {
   }
 }
 
-/** This computer's catalogs file as text, for a computer that follows it. */
-export function sharedModelsStoreText(agentDir = getAgentDir()): string | null {
-  return readText(join(agentDir, "models-store.json"));
+/** Write through a symbolic link (a dotfiles setup) instead of replacing it; null removes the file. */
+function writeModelFile(path: string, text: string | null): void {
+  if (text === null) {
+    rmSync(path, { force: true });
+    return;
+  }
+  let target = path;
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) target = realpathSync(path);
+  writePrivateFileAtomicSync(target, text);
+}
+
+/** This computer's own model files (lib/shared-models.ts, `LocalModelFiles`). */
+export function localModelFiles(agentDir: () => string = getAgentDir): LocalModelFiles {
+  // The catalogs file can be megabytes: hashed again only when it changed.
+  let storeHash: { stamp: string; hash: string | null } | null = null;
+  const hashOfStore = (path: string): string | null => {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (!stat) return null;
+    const stamp = `${stat.mtimeMs}:${stat.size}`;
+    if (storeHash?.stamp === stamp) return storeHash.hash;
+    const text = readText(path);
+    storeHash = { stamp, hash: text === null ? null : sha256(text) };
+    return storeHash.hash;
+  };
+  return {
+    read(): LocalModels {
+      const dir = agentDir();
+      const apiKeys: Record<string, Credential> = {};
+      const signedIn: string[] = [];
+      for (const [provider, entry] of Object.entries(storedCredentials(join(dir, "auth.json")))) {
+        if (isRecord(entry) && entry.type === "api_key") apiKeys[provider] = entry as unknown as Credential;
+        else signedIn.push(provider);
+      }
+      return {
+        apiKeys,
+        signedIn,
+        modelsJson: readText(join(dir, "models.json")),
+        modelsStoreHash: hashOfStore(join(dir, "models-store.json")),
+        settings: globalModelSettings(dir),
+      };
+    },
+    writeApiKeys: (set, remove) => applyStoredApiKeys(set, remove, join(agentDir(), "auth.json")),
+    writeModelsJson: (text) => writeModelFile(join(agentDir(), "models.json"), text),
+    writeModelsStore: (text) => writeModelFile(join(agentDir(), "models-store.json"), text),
+    writeSettings: (settings) => writeGlobalModelSettings(agentDir(), settings),
+    signIns: () => ownSignIns(agentDir()),
+  };
 }
 
 /**
- * What this computer gives a computer of its device group that takes its models
- * from here. Sign-ins that would run out soon are refreshed first, here, where
- * the refresh token lives; the token itself never leaves.
+ * This computer's own sign-ins for a computer of its group that has none for
+ * that provider. One that would run out soon is renewed first, here, where the
+ * refresh token lives; the refresh token itself never leaves.
  */
-export async function buildSharedModelsBundle(agentDir = getAgentDir()): Promise<SharedModelsBundle> {
+async function ownSignIns(agentDir: string): Promise<Record<string, Credential>> {
   const authPath = join(agentDir, "auth.json");
   let stored = storedCredentials(authPath);
   const soon = Date.now() + SHARE_VALIDITY_MS;
@@ -150,19 +150,100 @@ export async function buildSharedModelsBundle(agentDir = getAgentDir()): Promise
       stored = storedCredentials(authPath);
     } catch { /* hand out what is stored; the other computer reports what has run out */ }
   }
-  const credentials: Record<string, Credential> = {};
+  const signIns: Record<string, Credential> = {};
   for (const [provider, entry] of Object.entries(stored)) {
-    const credential = shareableCredential(entry);
-    if (credential) credentials[provider] = credential;
+    const credential = shareableSignIn(entry);
+    if (credential) signIns[provider] = credential;
   }
-  const store = sharedModelsStoreText(agentDir);
-  const own = getRelayConnector()?.accountPeers();
+  return signIns;
+}
+
+/**
+ * This computer's device group now. Null: it is in none. Undefined: it is in
+ * one, but the relay connection that knows who else is there is not up.
+ */
+function currentGroup(): SharedGroup | null | undefined {
+  const account = readAccountState(relayFilesDir());
+  if (!account) return null;
+  const peers = getRelayConnector()?.accountPeers();
+  if (!peers?.self || !peers.desktops.some((desktop) => desktop.id === peers.self)) return undefined;
   return {
-    v: 1,
-    computer: own?.desktops.find((desktop) => desktop.id === own.self)?.name ?? suggestedComputerName(),
-    credentials,
-    modelsJson: readText(join(agentDir, "models.json")),
-    modelsStoreHash: store === null ? null : sha256(store),
-    settings: globalModelSettings(agentDir),
+    id: account.account,
+    self: peers.self,
+    name: peers.desktops.find((desktop) => desktop.id === peers.self)?.name ?? suggestedComputerName(),
+    peers: peers.desktops.filter((desktop) => desktop.id !== peers.self).map(({ id, name, online }) => ({ id, name, online })),
   };
+}
+
+export function sharedModels(): SharedModels {
+  return globalThis.__piWebSharedModels ??= new SharedModels({
+    dir: join(getAgentDir(), "pi-web"),
+    group: currentGroup,
+    fetchAnswer: (peer) => fetchRelayPeerJson(peer, "/api/models/shared", { timeoutMs: 20_000, maxBytes: 16 * 1024 * 1024 }),
+    fetchStore: async (peer) => {
+      const answer = await fetchRelayPeerJson(peer, "/api/models/shared/store", { timeoutMs: 60_000, maxBytes: 2 * MAX_FILE });
+      return isRecord(answer) && typeof answer.text === "string" ? answer.text : null;
+    },
+    poke: (peer) => {
+      void requestRelayPeer(peer, { method: "POST", url: "/api/models/shared", headers: [["content-length", "0"]] })
+        .then((answer) => answer?.body.cancel())
+        .catch(() => undefined);
+    },
+    local: localModelFiles(),
+    changed: (kind) => {
+      invalidateModelsCache();
+      // The shared runtime keeps the credential store it was built with; only
+      // starting or stopping changes it (a rebuild runs every extension, so not for new values).
+      if (kind === "mode") globalThis.__piWebSharedModelRuntime = undefined;
+    },
+  });
+}
+
+/**
+ * After a route changed this computer's keys, models or model choices: when
+ * the group shares them, the other computers hear of it now.
+ */
+export function sharedModelsChangedHere(): void {
+  const shared = sharedModels();
+  if (shared.isOn()) shared.syncSoon();
+}
+
+/** For the routes only another computer of the device group may call, through its encrypted session: the 404 for anybody else. */
+export function sharedModelsPeerOnly(req: Request): Response | null {
+  // Never a page, a phone, or anything on this computer (lib/relay/mark.ts).
+  if (relayPeerOf(req)) return null;
+  return Response.json({ error: "Not found" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+}
+
+/** This computer's catalogs file as text, for a computer of the group that is taking that value. */
+export function sharedModelsStoreText(agentDir = getAgentDir()): string | null {
+  return readText(join(agentDir, "models-store.json"));
+}
+
+/**
+ * Sign out of `provider` on the computer this one borrows that sign-in from.
+ * Resolves to that computer's name when it did, null when this computer
+ * borrows none for it, and throws when that computer could not be asked.
+ */
+export async function signOutWhereBorrowed(provider: string): Promise<string | null> {
+  const shared = sharedModels();
+  const from = shared.borrowedFrom(provider);
+  if (!from) return null;
+  const body = new TextEncoder().encode(JSON.stringify({ provider }));
+  const answer = await requestRelayPeer(
+    from.id,
+    { method: "POST", url: "/api/models/shared/sign-out", headers: [["content-type", "application/json"], ["content-length", String(body.length)]] },
+    body,
+  ).catch(() => null);
+  const ok = answer?.status === 200;
+  await answer?.body.cancel().catch(() => undefined);
+  if (!ok) throw new Error(`The sign-in for ${provider} is on ${from.name || "another computer"}, which could not be reached. Sign out there, or try again when it is online.`);
+  await shared.sync(0);
+  return from.name;
+}
+
+/** The other half of `signOutWhereBorrowed`, on the computer that holds the sign-in. */
+export async function signOutForGroup(provider: string): Promise<void> {
+  await removeStoredCredentialIfType(provider, "oauth");
+  invalidateModelsCache();
 }

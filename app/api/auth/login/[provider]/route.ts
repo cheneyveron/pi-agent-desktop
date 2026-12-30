@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { createModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { oauthLoginOptions } from "@/lib/oauth-login-options";
-import { sharedModelsWriteBlock } from "@/lib/shared-models-server";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +21,6 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ provider: string }> }
 ) {
-  const sharedBlock = sharedModelsWriteBlock();
-  if (sharedBlock) return sharedBlock;
   const { provider } = await params;
   const { token, code } = (await req.json()) as { token?: string; code?: string };
 
@@ -51,8 +48,6 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ provider: string }> }
 ) {
-  const sharedBlock = sharedModelsWriteBlock();
-  if (sharedBlock) return sharedBlock;
   const { provider } = await params;
 
   const encoder = new TextEncoder();

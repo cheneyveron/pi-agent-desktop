@@ -131,11 +131,12 @@ groups" in Settings).
    top of the desktop sidebar still opens the menu of computers, and **This computer**
    brings this one back. The other computer has to be running Pi, and every computer
    needs a version with this list (0.9.9 or later).
-7. Optional, per computer: under the list of computers, **Models** chooses another
-   computer whose sign-ins, API keys, custom models and default model this one uses.
-   Sign in and change models on that computer only. It has to be online for models that
-   need its subscription sign-in; API keys keep working while it is away. **This
-   computer's own** switches back and restores what was enabled here before.
+7. Optional, for the whole group: under the list of computers, **Shared models** makes
+   every computer use one set of API keys, custom models, enabled models and default
+   model. Turn it on on any computer, in its own window; after that, change models on
+   whichever computer is at hand. Subscription sign-ins stay on the computer that
+   signed in, and the others borrow them while it is online, so sign in on a computer
+   that is usually on, or on each computer that should work alone.
 
 A server without a window (Docker, a remote host) cannot paste a token. Start it with
 the token in its environment instead, then allow it on a computer of the group as in
