@@ -104,7 +104,8 @@ export async function main(args) {
     run("scp", ["-q", join(output, "source.tar"), `macmini:${temp}/source.tar`]);
     ssh(`tar -xf '${temp}/source.tar' -C '${temp}/source' && rm '${temp}/source.tar'`);
     await progress(options.mode === "preflight" ? "preflight" : "building");
-    const keyId = signing.apple_developer_id.notary_api_key;
+    const keyId = /AuthKey_([A-Z0-9]{10})\.p8/.exec(signing.apple_developer_id.notary_api_key)?.[1];
+    assert.ok(keyId, "Canonical signing record is missing the notary key filename");
     const payload = {
       temp, sha, flags: options.mode === "preflight" ? ["--preflight"] : options.verificationOnly ? ["--verification-only"] : [],
       notaryKey: await readFile(`/ssd/appdata/secrets/pi-agent-desktop/apple/AuthKey_${keyId}.p8`, "utf8"),
