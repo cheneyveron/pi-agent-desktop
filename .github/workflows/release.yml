@@ -182,27 +182,21 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.9.12
+            ## Pi Agent Desktop 0.9.13
 
-            ### New
+            - Update pi SDK to 1.12.0, including corrected bash timeout accounting and semver 7.8.6 (GHSA-rfgr-cjwv-66j6).
+            - Block same-site cross-origin browser API requests while retaining intentional export navigation and fork remote access.
+            - Update the HTML parser chain to parse5 8.1.1 (GHSA-wp8c-jm64-5g84); preserve leading blank lines in fenced code.
+            - Preserve the fork interface, shared models/subagents, and existing upstream CSS baseline.
 
-            - **Shared subagent profiles across the device group (Settings › Remote relay › Shared subagents).** Every computer of the group now shares one set of user-level subagent profiles (`~/.pi/agent/agents/*.md`) and the group-relevant subagent settings (the built-in switch and which built-in profiles are off), in the same way Shared models works. A change or removal on any computer reaches the others. A group that already had Shared models on starts sharing subagents with this update; the first round merges instead of replacing: profiles only one computer has are added everywhere, and when the same name differs the newest file wins, with the replaced file kept in a backup directory (`pi-web/shared-subagents-replaced/`). Project profiles and machine-specific settings such as concurrent sub-agent count stay local.
-            - **Profiles that name something another computer lacks still arrive.** The Agents settings list marks them "Not fully usable" and names what is missing (model, tool, MCP server or skill); running them keeps the existing fallback behaviour. Profile names are cleaned, sizes are limited, and items are accepted only from approved computers of the group over the encrypted relay.
-            - **Mixed versions keep working.** A computer still on 0.9.11 ignores the new subagent sharing without losing anything and keeps using Shared models as before; it joins subagent sharing after it is updated.
+            Bundled components: pi 1.12.0; pi-web baseline 0.15.0 plus selected upstream fixes. Source and review details: docs/merge-history.md and docs/release-0.9.13.md.
 
-            Bundled components: pi 1.11.0, pi-web 0.15.0 with selected upstream fixes through 0.25.0.
+            ## 中文
 
-            ---
-
-            ## Pi Agent Desktop 0.9.12
-
-            ### 新增
-
-            - **设备组共用子代理配置（设置 › 远程中继 › 共用子代理）。** 组里所有电脑现在像共用模型一样共用一套用户级子代理档案（`~/.pi/agent/agents/*.md`）和与组相关的子代理设置（内置子代理开关、哪些内置档案被关闭）。在任何一台电脑上修改或删除都会同步到其他电脑。已经开着共用模型的组在更新后自动开启共用子代理；第一轮是合并而不是覆盖：只有一台电脑有的档案会加到每台电脑上，同名但内容不同的以较新的文件为准，被替换的档案保存在备份目录（`pi-web/shared-subagents-replaced/`）里。项目自己的档案和并发子代理数等机器相关设置不共享。
-            - **档案里写了别的电脑没有的模型、工具、MCP 服务器或技能时仍然会同步过去。** 子代理设置列表会把它标为“在本机不完全可用”并列出缺的东西；实际运行沿用现有的回退行为。档案文件名会清洗，大小有限制，只接受设备组里已批准电脑经端到端中继发来的项。
-            - **混合版本照常工作。** 仍在 0.9.11 的电脑会忽略新的共用子代理，不会丢东西，共用模型照常可用；它更新之后就会加入共用子代理。
-
-            内置组件版本：pi 1.11.0、pi-web 0.15.0（含上游至 0.25.0 的部分修复）。
+            - pi SDK 更新至 1.12.0，修正 shell 超时计时并包含 semver 安全修复。
+            - 拒绝同站跨源浏览器 API 请求，保留有意发起的导出导航及 fork 远程访问。
+            - HTML 解析链更新至 parse5 8.1.1，修复畸形 Unicode 崩溃并保留代码块开头空行。
+            - 保留 fork 界面、共用模型及子代理功能，不引入上游整套 UI。
           releaseDraft: true
           prerelease: false
           uploadUpdaterJson: true
