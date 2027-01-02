@@ -35,16 +35,20 @@ const cp = require('node:child_process');
 let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => input += chunk);
-process.stdin.on('end', () => {
+process.stdin.on('end', async () => {
   const request = JSON.parse(input); input = '';
   const key = request.temp + '/notary.p8';
   fs.writeFileSync(key, request.notaryKey, {mode: 0o600});
+  const { createSigningKeychain } = await import('file://' + request.temp + '/source/scripts/macos-signing-keychain.mjs');
+  let signing;
+  try { signing = createSigningKeychain({temp:request.temp, ...request.certificate}); }
+  catch { fs.unlinkSync(key); process.exitCode=1; console.error('Isolated signing keychain setup failed'); return; }
   const env = {...process.env, ...request.env, APPLE_API_KEY_PATH:key,
-    MACOS_SOURCE_SHA:request.sha,
+    MACOS_SOURCE_SHA:request.sha, PI_MACOS_SIGNING_KEYCHAIN:signing.keychain,
     PATH:'/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin'};
   const child = cp.spawn('node', ['scripts/build-macos-release.mjs', ...request.flags],
     {cwd:request.temp + '/source', env, stdio:'inherit', detached:true});
-  const cleanup = () => {try {fs.unlinkSync(key)} catch {}};
+  const cleanup = () => {try {signing.cleanup()} finally {try {fs.unlinkSync(key)} catch {}}};
   const stop = signal => {try {process.kill(-child.pid, signal)} catch {}};
   for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.on(signal, () => {stop(signal)});
   const timer = setTimeout(() => {
@@ -92,6 +96,7 @@ export async function main(args) {
     stale: 2 * 60 * 60_000,
   });
   let temp;
+  let hostLocked = false;
   const output = resolve(process.env.MACOS_BUILD_OUTPUT || join(root, ".macos-builds", `${sha}-${options.mode}`));
   await mkdir(output, { recursive: true });
   const progress = async (phase) => {
@@ -102,6 +107,9 @@ export async function main(args) {
   try {
     await progress("connecting");
     const ssh = (command, opts = {}) => run("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "macmini", command], opts);
+    // A fixed host-wide lock also protects temporary keychain search-list edits.
+    ssh("mkdir /tmp/pi-agent-desktop-signing.lock");
+    hostLocked = true;
     temp = ssh("mktemp -d /tmp/pi-macos-release.XXXXXXXX");
     assert.match(temp, /^\/tmp\/pi-macos-release\.[A-Za-z0-9]+$/);
     // A fixed SSH host and strict generated path avoid command injection.
@@ -113,6 +121,10 @@ export async function main(args) {
     const keyId = notaryKeyId(signing.apple_developer_id.notary_api_key);
     const payload = {
       temp, sha, flags: options.mode === "preflight" ? ["--preflight"] : options.verificationOnly ? ["--verification-only"] : [],
+      certificate: {
+        certificate: (await readFile(signing.apple_developer_id.p12_file)).toString("base64"),
+        password: (await readFile(signing.apple_developer_id.p12_password_file, "utf8")).trimEnd(),
+      },
       notaryKey: await readFile(`/ssd/appdata/secrets/pi-agent-desktop/apple/AuthKey_${keyId}.p8`, "utf8"),
       env: {
         TAURI_SIGNING_PRIVATE_KEY: signing.tauri_updater.private_key,
@@ -153,6 +165,7 @@ export async function main(args) {
       if (temp && /^\/tmp\/pi-macos-release\.[A-Za-z0-9]+$/.test(temp)) {
         run("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "macmini", `rm -rf '${temp}'`]);
       }
+      if (hostLocked) run("ssh", ["-o", "BatchMode=yes", "macmini", "rmdir /tmp/pi-agent-desktop-signing.lock"]);
       run("rm", ["-f", join(output, "source.tar")]);
     } finally { await unlock(); }
   }

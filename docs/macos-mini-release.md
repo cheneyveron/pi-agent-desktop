@@ -42,9 +42,9 @@ Both existing Mac repos (`~/gitroot/cheneyveron/pi-agent-desktop` and
 A mode-0700 `mktemp` directory under `/tmp/pi-macos-release.*` holds a disposable
 source tree. One common-git-dir lock serializes invocations across local worktrees;
 its two-hour stale period exceeds the bounded remote build (do not manually
-remove a lock without checking active processes). Do not run different Hermes
-clones against the Mac concurrently; a host-wide cross-clone lock is still a
-production-cutover requirement.
+remove a lock without checking active processes). A host-wide `/tmp/pi-agent-desktop-signing.lock` also serializes all clones
+while the temporary keychain is in the user search list. A stale host lock is
+never stolen: inspect active processes and the search list before recovery.
 
 Credentials come from the existing Hermes canonical records, never from the
 Mac's currently invalid `gh` login:
@@ -57,10 +57,14 @@ Mac's currently invalid `gh` login:
 Only encrypted SSH stdin carries credential values. The updater key and token
 remain in process environment/memory; notarytool requires the p8 as a temporary
 0600 file, outside the source/payload tree. No token is persisted in `gh`, shell
-history, command arguments or git config. The preinstalled Solidtensor Inc.
-(4635NH2359) Developer ID identity is required; no ad-hoc fallback or certificate
-import is attempted. The Mac must have arm64 Node, Rust, Xcode SDK >=26, unlocked
-signing access, and at least 40 GiB available before building. No local app is
+history, command arguments or git config. The canonical `apple_developer_id.p12_file` and `p12_password_file` supply
+the existing Solidtensor Inc. (4635NH2359) Developer ID certificate. Each run
+imports it into a new disposable project keychain, grants only codesign / Apple
+signing partition access to that imported copy, and restores the exact original
+user keychain search list before deleting the temporary keychain. Passwords
+reach `security -i` only through stdin; its output is captured and never logged.
+No login/nest keychain unlock, default-keychain change, existing-key ACL change
+or ad-hoc fallback is used. The Mac must have arm64 Node, Rust, Xcode SDK >=26, and at least 40 GiB available before building. No local app is
 installed or stopped.
 
 Build verification includes payload canary, packaged runtime checks, Rust shell
@@ -86,7 +90,7 @@ a rerun is a new, disposable verification build.
 
 ## Production cutover still required
 
-1. Add a host-wide Mac lock and a durable operator checkpoint keyed by release
+1. Add a durable operator checkpoint and host-lock recovery keyed by release
    SHA / workflow run, with read-only status and explicit recovery. Persist the
    fetched Mac evidence before any remote cleanup.
 2. Add a trusted Hermes handoff to the **same draft/run/source SHA**: verify the
@@ -121,11 +125,10 @@ are outside this migration's mutations.
   disposable `/usr/bin/true` copy signing probe failed over noninteractive SSH:
   `codesign: errSecInternalComponent`. This is a **real blocking preflight**;
   no npm install, full build or notarization submission was attempted on Mac.
-- The Mac runbook requires the owner to unlock the login keychain when SSH
-  signing fails: `security unlock-keychain ~/Library/Keychains/login.keychain-db`
-  in an owner-controlled Mac terminal. Do not put its password in SSH argv or
-  the repository. If it still fails, review that certificate private key's
-  noninteractive codesign access on the Mac before retrying the preflight.
+- Follow-up authorization permits operator-managed signing access. A disposable
+  isolated import of the canonical existing p12 now signs and strictly verifies
+  the probe over SSH without unlocking or modifying login/nest private keys.
+  This supersedes the earlier request for a manual login-keychain unlock.
 - The weaker initial preflight succeeded before the signing probe was added;
   that evidence is **not** proof that a release can be signed.
 - Hermes: after isolated-worktree `npm ci`, `npm test` passed (5,004 passed,

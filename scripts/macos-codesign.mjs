@@ -62,6 +62,7 @@ export async function findMachOFiles(dir) {
 
 async function codesign(path, identity, entitlements) {
   const args = ["--force", "--timestamp", "--options", "runtime", "--sign", identity];
+  if (process.env.PI_MACOS_SIGNING_KEYCHAIN) args.push("--keychain", process.env.PI_MACOS_SIGNING_KEYCHAIN);
   if (entitlements) args.push("--entitlements", entitlements);
   await run("codesign", [...args, path]);
 }

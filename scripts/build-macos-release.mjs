@@ -41,7 +41,9 @@ export async function buildMacRelease({ root, preflight = false, verificationOnl
   };
   const sdk = run("xcrun", ["--sdk", "macosx", "--show-sdk-version"], { capture: true });
   const freeBytes = Number(run("df", ["-k", root], { capture: true }).split("\n").at(-1).trim().split(/\s+/)[3]) * 1024;
-  const identities = run("security", ["find-identity", "-v", "-p", "codesigning"], { capture: true });
+  const signingKeychain = process.env.PI_MACOS_SIGNING_KEYCHAIN;
+  assert.ok(signingKeychain, "Isolated signing keychain is required");
+  const identities = run("security", ["find-identity", "-v", "-p", "codesigning", signingKeychain], { capture: true });
   validateMacHost({ platform: process.platform, arch: process.arch, sdk, freeBytes, identities });
   for (const name of ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_UPDATER_PUBLIC_KEY", "APPLE_API_KEY", "APPLE_API_ISSUER", "APPLE_API_KEY_PATH"]) {
     assert.ok(process.env[name], `Missing ${name}`);
@@ -58,11 +60,11 @@ export async function buildMacRelease({ root, preflight = false, verificationOnl
   const probe = join(root, "signing-probe");
   await copyFile("/usr/bin/true", probe);
   try {
-    run("codesign", ["--force", "--timestamp", "--options", "runtime", "--sign", signingIdentity, probe], { timeout: 45_000 });
+    run("codesign", ["--force", "--timestamp", "--options", "runtime", "--sign", signingIdentity, "--keychain", signingKeychain, probe], { timeout: 45_000 });
     run("codesign", ["--verify", "--strict", probe], { timeout: 15_000 });
   } finally { await rm(probe, { force: true }); }
   await configureUpdaterPublicKey({ publicKey: process.env.TAURI_UPDATER_PUBLIC_KEY, configPath: join(root, "src-tauri/tauri.conf.json") });
-  const evidence = { schema: 1, sourceSha, mode: preflight ? "preflight" : verificationOnly ? "verification-only" : "release-build", sdk, identity: signingIdentity, startedAt: new Date().toISOString() };
+  const evidence = { schema: 1, sourceSha, mode: preflight ? "preflight" : verificationOnly ? "verification-only" : "release-build", sdk, identity: signingIdentity, signingAccess: "isolated-keychain", startedAt: new Date().toISOString() };
   if (!preflight) {
     run("npm", ["ci"]);
     run("npm", ["run", "release:manifest"]);
