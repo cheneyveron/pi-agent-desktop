@@ -11,6 +11,7 @@ import { getProjectTrustStatus } from "./project-trust";
 import { disabledBuiltInSubagents } from "./subagent-settings";
 import { PRESET_READ_ONLY } from "./tool-presets";
 import type { SessionEntry, SubagentSessionStatus } from "./types";
+import type { SubagentAvailability } from "./subagent-availability";
 
 export const SUBAGENT_META_TYPE = "pi-web:subagent";
 export const SUBAGENT_STATUS_TYPE = "pi-web:subagent-status";
@@ -54,6 +55,8 @@ export interface SubagentProfile {
   enabled: boolean;
   scope: SubagentScope;
   filePath?: string;
+  /** Filled by GET /api/subagents/profiles: resources this computer lacks (not stored in the file). */
+  availability?: SubagentAvailability;
 }
 
 export interface SubagentMetadata {

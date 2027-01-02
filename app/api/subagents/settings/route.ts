@@ -6,6 +6,7 @@ import {
   writeBuiltInSubagentsEnabled,
   writeSubagentMaxConcurrent,
 } from "@/lib/subagent-settings";
+import { sharedSubagentsChangedHere } from "@/lib/shared-subagents-server";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,7 @@ export async function PUT(req: Request) {
     let settings = readSubagentSettings();
     if (body.enabled !== undefined) settings = writeBuiltInSubagentsEnabled(body.enabled);
     if (body.maxConcurrent !== undefined) settings = writeSubagentMaxConcurrent(body.maxConcurrent);
+    sharedSubagentsChangedHere();
     return NextResponse.json({ enabled: settings.builtInEnabled, maxConcurrent: settings.maxConcurrent });
   } catch (error) {
     return NextResponse.json(

@@ -109,6 +109,95 @@ export function SharedModelsRow({ local }: { local: boolean }) {
   );
 }
 
+
+/** `GET /api/subagents/sharing`: whether the device group shares subagent profiles (lib/shared-subagents.ts). */
+interface SubagentSharing {
+  on: boolean;
+  syncedAt: number | null;
+  error: string | null;
+  computers: { id: string; name: string; online: boolean }[];
+}
+
+const SUBAGENT_CHANGED_EVENT = "pi-web:subagent-sharing-changed";
+
+function isSubagentSharing(value: unknown): value is SubagentSharing {
+  const candidate = value as SubagentSharing | null;
+  return typeof candidate === "object" && candidate !== null && typeof candidate.on === "boolean" && Array.isArray(candidate.computers);
+}
+
+function useSubagentSharing(): { data: SubagentSharing | null; set: (next: SubagentSharing) => void } {
+  const [data, setData] = useState<SubagentSharing | null>(null);
+  const reload = useCallback(async () => {
+    try {
+      const response = await fetch("/api/subagents/sharing", { cache: "no-store" });
+      const next: unknown = response.ok ? await response.json() : null;
+      // An older server has no such route: nothing to show.
+      setData(isSubagentSharing(next) ? next : null);
+    } catch {
+      setData(null);
+    }
+  }, []);
+  useEffect(() => {
+    void reload();
+    const onChanged = () => void reload();
+    window.addEventListener(SUBAGENT_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(SUBAGENT_CHANGED_EVENT, onChanged);
+  }, [reload]);
+  return { data, set: setData };
+}
+
+/**
+ * In Settings › Remote relay, beside Shared models: whether the group shares
+ * one set of user-level subagent profiles and subagent settings. One switch
+ * for the whole group, on any of its computers.
+ */
+export function SharedSubagentsRow({ local }: { local: boolean }) {
+  const { t } = useI18n();
+  const { data, set } = useSubagentSharing();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hintId = useId();
+  if (!data || (data.computers.length === 0 && !data.on)) return null;
+
+  const change = async (on: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/subagents/sharing", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ on }),
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setError(typeof (body as { error?: unknown } | null)?.error === "string" ? (body as { error: string }).error : `HTTP ${response.status}`);
+        return;
+      }
+      if (isSubagentSharing(body)) set(body);
+      window.dispatchEvent(new Event(SUBAGENT_CHANGED_EVENT));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="settings-option relay-subagents">
+        <span className="settings-option-text">
+          <span className="settings-option-title">{t("relay.subagentsTitle")}</span>
+          <span id={hintId} className="settings-option-hint">{t(data.on ? "relay.subagentsHintOn" : "relay.subagentsHintOff")}</span>
+          {data.on && data.error && <span className="settings-option-hint" data-state="off">{t("relay.subagentsFailed")}</span>}
+        </span>
+        <ConfigSwitch checked={data.on} disabled={!local} loading={busy} label={t("relay.subagentsTitle")} describedBy={hintId} onChange={(on) => void change(on)} />
+      </div>
+      {error && <span className="settings-option-hint relay-error" role="alert">{error}</span>}
+    </>
+  );
+}
+
 /** At the top of Settings › Models while the group shares its models: a change here is a change everywhere. */
 export function SharedModelsBanner() {
   const { t } = useI18n();

@@ -9,6 +9,8 @@ import {
   type SubagentWritableScope,
 } from "@/lib/subagents";
 import { writeDisabledBuiltInSubagent } from "@/lib/subagent-settings";
+import { sharedSubagentsChangedHere } from "@/lib/shared-subagents-server";
+import { withSubagentAvailability } from "@/lib/subagent-availability";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +35,8 @@ function validateToggleScope(scope: unknown): SubagentWritableScope | "builtin" 
 export async function GET(req: Request) {
   try {
     const cwd = await validateCwd(new URL(req.url).searchParams.get("cwd"));
-    return NextResponse.json({ profiles: listSubagentProfileSources(cwd) });
+    const profiles = await withSubagentAvailability(listSubagentProfileSources(cwd), cwd);
+    return NextResponse.json({ profiles });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
@@ -52,7 +55,9 @@ export async function PUT(req: Request) {
     if (!body.profile || typeof body.profile.name !== "string") {
       return NextResponse.json({ error: "profile required" }, { status: 400 });
     }
-    return NextResponse.json({ profile: saveSubagentProfile(cwd, scope, body.profile) });
+    const saved = saveSubagentProfile(cwd, scope, body.profile);
+    sharedSubagentsChangedHere();
+    return NextResponse.json({ profile: saved });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
@@ -73,6 +78,7 @@ export async function PATCH(req: Request) {
     if (!source) return NextResponse.json({ error: "Agent profile not found" }, { status: 404 });
     if (scope === "builtin") {
       writeDisabledBuiltInSubagent(source.name, !body.enabled);
+      sharedSubagentsChangedHere();
       return NextResponse.json({ profile: { ...source, enabled: body.enabled } });
     }
     const profile: Omit<SubagentProfile, "scope" | "filePath"> = {
@@ -100,7 +106,9 @@ export async function PATCH(req: Request) {
       persistSession: source.persistSession,
       enabled: source.enabled,
     };
-    return NextResponse.json({ profile: saveSubagentProfile(cwd, scope, { ...profile, enabled: body.enabled }) });
+    const saved = saveSubagentProfile(cwd, scope, { ...profile, enabled: body.enabled });
+    sharedSubagentsChangedHere();
+    return NextResponse.json({ profile: saved });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
@@ -114,6 +122,7 @@ export async function DELETE(req: Request) {
     const scope = validateScope(body.scope);
     if (typeof body.name !== "string") return NextResponse.json({ error: "name required" }, { status: 400 });
     deleteSubagentProfile(cwd, scope, body.name);
+    sharedSubagentsChangedHere();
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

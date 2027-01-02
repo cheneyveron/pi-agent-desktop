@@ -3,6 +3,7 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { getRelayConnector } from "@/lib/relay/runtime";
 import { SharedModelsError } from "@/lib/shared-models";
 import { sharedModels } from "@/lib/shared-models-server";
+import { kickSharedSubagents } from "@/lib/shared-subagents-server";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,6 +32,7 @@ function view() {
 export async function GET(req: Request) {
   if (!isApiRequestAllowed(req)) return Response.json({ error: "Untrusted API request" }, { status: 403 });
   // Asked when the settings open: a good moment for a round with the other computers.
+  kickSharedSubagents();
   void sharedModels().sync(10_000);
   return Response.json(view(), { headers: NO_STORE });
 }

@@ -162,7 +162,7 @@ async function ownSignIns(agentDir: string): Promise<Record<string, Credential>>
  * This computer's device group now. Null: it is in none. Undefined: it is in
  * one, but the relay connection that knows who else is there is not up.
  */
-function currentGroup(): SharedGroup | null | undefined {
+export function currentSharedGroup(): SharedGroup | null | undefined {
   const account = readAccountState(relayFilesDir());
   if (!account) return null;
   const peers = getRelayConnector()?.accountPeers();
@@ -178,7 +178,7 @@ function currentGroup(): SharedGroup | null | undefined {
 export function sharedModels(): SharedModels {
   return globalThis.__piWebSharedModels ??= new SharedModels({
     dir: join(getAgentDir(), "pi-web"),
-    group: currentGroup,
+    group: currentSharedGroup,
     fetchAnswer: (peer) => fetchRelayPeerJson(peer, "/api/models/shared", { timeoutMs: 20_000, maxBytes: 16 * 1024 * 1024 }),
     fetchStore: async (peer) => {
       const answer = await fetchRelayPeerJson(peer, "/api/models/shared/store", { timeoutMs: 60_000, maxBytes: 2 * MAX_FILE });

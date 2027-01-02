@@ -115,6 +115,19 @@ function duplicateProfileName(name: string, profiles: readonly SubagentProfile[]
   return candidate;
 }
 
+function availabilityParts(
+  availability: NonNullable<SubagentProfile["availability"]>,
+  t: (key: string, values?: Record<string, string | number>) => string,
+): string[] {
+  const parts: string[] = [];
+  const { missing } = availability;
+  if (missing.model) parts.push(t("agents.missingModel", { name: missing.model }));
+  for (const tool of missing.tools) parts.push(t("agents.missingTool", { name: tool }));
+  for (const server of missing.mcpServers) parts.push(t("agents.missingMcp", { name: server }));
+  for (const skill of missing.skills) parts.push(t("agents.missingSkill", { name: skill }));
+  return parts;
+}
+
 function isWritableScope(scope: SubagentScope): scope is SubagentWritableScope {
   return scope === "global" || scope === "project";
 }
@@ -527,6 +540,9 @@ export function AgentsConfig({
                           <ConfigStatusDot active={profile.enabled} />
                           <ConfigSidebarText className={`is-grow${profile.enabled ? "" : " is-muted"}`}>{profile.displayName}</ConfigSidebarText>
                           {overridden && <span className="agents-overridden-label">{t("agents.overridden")}</span>}
+                          {profile.availability && !profile.availability.usable && (
+                            <span className="agents-unavailable-label" title={availabilityParts(profile.availability, t).join(", ")}>{t("agents.notFullyUsable")}</span>
+                          )}
                         </ConfigSidebarItem>
                       );
                     })}
@@ -588,6 +604,12 @@ export function AgentsConfig({
                       <ConfigSwitch checked={draft.enabled} disabled={switchDisabled} label={draft.enabled ? t("agents.disable") : t("agents.enable")} onChange={(checked) => void toggleEnabled(checked)} />
                     </ConfigDetailActions>
                   </ConfigDetailHeader>
+
+                  {!creating && selected?.availability && !selected.availability.usable && (
+                    <div className="agents-unavailable-note" role="note">
+                      {t("agents.notFullyUsableDetail", { missing: availabilityParts(selected.availability, t).join(", ") })}
+                    </div>
+                  )}
 
                   <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
                     <Field label={t("agents.name")}>

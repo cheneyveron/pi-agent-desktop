@@ -394,6 +394,79 @@ back to this computer's session, a third computer, a folder of the second, and b
 At every step one window was on screen, at the frame the previous one had. What the
 page shows after the swap is covered by the browser run above, not by this one.
 
+### Shared subagents
+
+A device group can also share one set of subagent configuration (Settings › Remote relay,
+**Shared subagents**, next to Shared models): the user-level profile files in
+`<agent dir>/agents/*.md` and the group-relevant parts of `<agent dir>/agents/settings.json`
+(today `builtInEnabled` and each name in `disabledBuiltIns`, one item per built-in profile
+that is switched off). It is a separate switch for the whole group, turned on or off on
+any computer of it, and built on the same sharing engine as Shared models
+(`lib/shared-set.ts`, `lib/shared-subagents.ts`): items carry a counter and the computer
+that set them, the later one wins item by item, a removal is an item too, a round compares
+this computer's files with what it was last seen as, a newcomer takes the set's values and
+adds what only it has, and what the set replaced is kept aside.
+
+- **What is shared and what is not.** Each profile file is one item (`profile:<name>`, raw
+  file text; the profile's model override, tools, MCP switch and skill/extension lists are
+  inside it). Built-in profiles are not copied: only their settings entries travel
+  (`builtin:<name>` when switched off; re-enabling is a removal item). Project and
+  workspace profiles (`.pi/agents/*.md`, `.agents/agents/*.md`) and machine-specific values
+  in `agents/settings.json` — `maxConcurrent` (10 on one Mac, 20 on another), `version`,
+  and any unknown key — are never shared; a write preserves them. There is no separate
+  "default agent" key in `agents/settings.json` today: the default subagent type is
+  `general-purpose` while that built-in is enabled, which `builtin:general-purpose` covers.
+- **First state and first round.** A group that already has Shared models on has Shared
+  subagents start ON on each computer after the update (the state file is absent until the
+  first round; an explicit Off is remembered and is not turned back on). The first round
+  MERGES: a profile only one computer has is added everywhere; if the same name differs,
+  the newer file (file mtime carried as the item's counter) wins on every computer; the
+  replaced file is kept under `<agent dir>/pi-web/shared-subagents-replaced/<timestamp>/`
+  (mode 0700, `replaced.json` and `<name>.md`, mode 0600). Nothing is deleted by the first
+  round.
+- **Later changes and removals.** Saving, deleting or toggling a profile or a built-in on
+  any computer pokes the others to run a round now; a deleted profile is a removal item
+  and is removed on the others (their old file is kept in the same backup directory). Two
+  computers that changed different things while apart keep both changes; for the same item
+  the later counter wins.
+- **Mixed versions during the rollout.** Subagent sharing has its own state file
+  (`pi-web/shared-subagents.json`) and its own peer routes (`/api/subagents/shared`,
+  `POST` to poke) separate from Shared models (`/api/models/shared`). A 0.9.11 computer
+  knows none of them: it answers 404 to the subagent route, does not receive or lose new
+  items, and keeps sharing models exactly as before. A new computer talking to an old one
+  keeps its own subagent items (silence is not a removal), names the old computer in the
+  switch's "may need an update" hint, and its model sharing keeps working; the old computer
+  starts taking part in subagent sharing only after it is updated.
+- **Only approved group members, bounded and cleaned.** `/api/subagents/shared` and
+  `/api/subagents/sharing` refuse anything except a relay-marked request from a computer of
+  the same device group (`relayPeerOf()`), and the path is in `isServerOnlyPeerPath()` so
+  pages, phones, the forwarding route and the local peer port cannot reach it. Incoming
+  profile keys must be clean names (`[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, lowercased, no path
+  parts or NUL); a profile is at most 256 KiB, a set holds at most 100 profiles, settings
+  are at most 256 KiB, and an answer over those bounds is refused rather than truncated. A
+  profile file is an instruction that runs with that computer's permissions, so these rules
+  are enforced before writing anything (atomic private writes; no project paths).
+- **A profile naming something this computer lacks still arrives.** The Agents settings list
+  marks it "Not fully usable" with the missing items, and running it keeps the existing
+  fallback behaviour: a missing **model** refuses the run with `Subagent model not found:
+  <ref>` (only a profile with no `model` uses the parent model); unknown **tools** are
+  dropped when the profile is parsed and missing extension/MCP tools simply stay out of the
+  child's active tools (a shell name resolves to the platform shell); a missing **skill**
+  becomes `Skill "<name>" not found in SDK discovery.` in the child prompt and the rest
+  load; a missing **MCP server** is not connected, the child waits only for the servers it
+  has, and the run continues without its tools. Changing the profile applies to new
+  children.
+
+Limits: profiles are read from the global `agents/` directory only; changes made by the
+`pi` CLI are picked up at the next round/answer comparison. A malformed
+`agents/settings.json` fails the round (status error) instead of overwriting the file.
+
+Verified by `lib/shared-subagents.test.mjs` (first merge, conflict, backup, removal,
+joining, mixed versions), `lib/shared-subagents-local.test.mjs` (real files, no project or
+machine-only values, availability), `lib/shared-mixed-versions.test.mjs` (an old 0.9.11
+answer next to the new set), `lib/shared-models.test.mjs` (models behaviour unchanged) and
+`lib/relay/peer-forward.test.mjs`.
+
 ## Spike results (2026-11-02)
 
 Prototype in the scratchpad (no crypto, one local process standing in for relay +

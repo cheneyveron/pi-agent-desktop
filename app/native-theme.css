@@ -12854,3 +12854,23 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   color: var(--text-dim);
   font-size: var(--fs-small);
 }
+
+/* Profiles shared from another computer that name resources this computer lacks. */
+.agents-unavailable-label {
+  font-size: var(--fs-micro);
+  color: var(--danger);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 46%;
+}
+
+.agents-unavailable-note {
+  padding: 8px 10px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}

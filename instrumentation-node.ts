@@ -92,6 +92,16 @@ function startSdkBackgroundWork(): void {
       });
   }
 
+  // A group that already shares models starts sharing subagent profiles on
+  // the first round after the update, without anyone opening Settings.
+  void import("@/lib/shared-subagents-server")
+    .then(({ kickSharedSubagents }) => {
+      kickSharedSubagents();
+    })
+    .catch((error) => {
+      console.error("[shared-subagents] could not start:", error instanceof Error ? error.message : error);
+    });
+
   // Next evaluates a route's code on its first request, so the first
   // /api/sessions used to pay for importing the whole pi SDK, seconds on
   // Windows (#964). Warm Node's module cache now, unawaited, so the routes

@@ -17,7 +17,8 @@ export function isServerOnlyPeerPath(url: string): boolean {
     return true;
   }
   path = path.replace(/\/+/g, "/").toLowerCase();
-  return path === "/api/models/shared" || path.startsWith("/api/models/shared/");
+  return path === "/api/models/shared" || path.startsWith("/api/models/shared/")
+    || path === "/api/subagents/shared" || path.startsWith("/api/subagents/shared/");
 }
 
 /**

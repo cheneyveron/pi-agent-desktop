@@ -1,8 +1,26 @@
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { writePrivateFileAtomicSync } from "./atomic-file";
+import {
+  emptyDoc,
+  isRecord,
+  live,
+  mergeDocs,
+  parseDocWith,
+  sha256,
+  SharedSet,
+  SharedSetError,
+  stable,
+  type SharedGroup,
+  type SharedItem as SetItem,
+  type SharedSetAnswer,
+  type SharedSetConfig,
+  type SharedSetDoc,
+  type SharedSetWriteContext,
+  type SharedSetAfterWriteContext,
+  type SharedSetAnswerEntry,
+} from "./shared-set";
 
 /**
  * One set of models for the device group (docs/remote-relay.md, "Shared models").
@@ -28,6 +46,9 @@ import { writePrivateFileAtomicSync } from "./atomic-file";
  * computer is briefly away, for as long as the tokens last.
  * `pi-web/shared-models-replaced.json` keeps what this computer's files held
  * where the set replaced it, from the last time it came to a set.
+ *
+ * The protocol and round rules live in lib/shared-set.ts, shared with shared
+ * subagent profiles (lib/shared-subagents.ts).
  */
 
 /** The settings.json keys that are part of "the models": which are shown, and the default. */
@@ -38,27 +59,27 @@ export interface ModelSettings {
   enabledModels?: string[];
 }
 
-/** One value of the set: `value` null means removed. Later is a higher `n`, then the higher `by`. */
-export interface SharedItem {
-  value: unknown;
-  n: number;
-  /** The computer that set it. */
-  by: string;
+export type SharedItem = SetItem;
+export type SharedDoc = SharedSetDoc;
+export type { SharedGroup };
+export { sha256, stable, emptyDoc, mergeDocs };
+
+export interface SharedModelsStatus {
+  on: boolean;
+  syncedAt: number | null;
+  error: string | null;
+  borrowed: BorrowedSignIn[];
 }
 
-/**
- * What a computer knows of the group's set. Item keys: `key:<provider>` (an API
+/** What a computer knows of the group's set. Item keys: `key:<provider>` (an API
  * key credential), `models` (models.json as text), `store` (sha256 of
  * models-store.json), `default` ({ provider, model }), `thinking` (the default
- * thinking level), `enabled` (the enabled models; null: all).
- */
-export interface SharedDoc {
-  /** Whether the group shares (`value` true), and since when: an item older than this stamp is dead. */
-  on: SharedItem;
-  items: Record<string, SharedItem>;
-  /** The highest counter seen anywhere. */
-  clock: number;
+ * thinking level), `enabled` (the enabled models; null: all). */
+export function emptyDocModel(): SharedDoc {
+  return emptyDoc();
 }
+
+export { emptyDoc as sharedEmptyDoc };
 
 /** This computer's own files, as far as they are part of the set. */
 export interface LocalModels {
@@ -86,21 +107,8 @@ export interface LocalModelFiles {
   signIns(): Promise<Record<string, Credential>>;
 }
 
-export interface SharedGroup {
-  /** The device group (account) id. */
-  id: string;
-  /** This computer. */
-  self: string;
-  name: string;
-  /** The other computers. */
-  peers: { id: string; name: string; online: boolean }[];
-}
-
 /** What a computer answers another computer of its group (`GET /api/models/shared`). */
-export interface SharedAnswer {
-  v: 2;
-  computer: string;
-  doc: SharedDoc;
+export interface SharedAnswer extends SharedSetAnswer {
   /** Its own sign-ins, to borrow; empty while the group does not share. */
   signIns: Record<string, Credential>;
 }
@@ -112,20 +120,8 @@ export interface BorrowedSignIn {
   fromName: string;
 }
 
-export interface SharedModelsStatus {
-  on: boolean;
-  /** Epoch ms of the last round with the other computers; null before the first. */
-  syncedAt: number | null;
-  /** What went wrong in the last round; null when nothing did. */
-  error: string | null;
-  borrowed: BorrowedSignIn[];
-}
-
 const MAX_MODELS_JSON = 4 * 1024 * 1024;
 const MAX_STORE = 32 * 1024 * 1024;
-const MAX_ITEMS = 2000;
-const COMPUTER_ID = /^[A-Za-z0-9_-]{16,64}$/;
-const HASH = /^[0-9a-f]{64}$/;
 const FIXED_KEYS = ["models", "store", "default", "thinking", "enabled"] as const;
 const KEY_PREFIX = "key:";
 
@@ -134,23 +130,6 @@ const RETRY_AFTER_FAILURE_MS = 30_000;
 const MIN_FORCED_GAP_MS = 2_000;
 /** The SDK refreshes a sign-in with less than this left (pi-ai, auth/resolve.js). */
 const OAUTH_MINIMUM_VALIDITY_MS = 5 * 60_000;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-/** JSON with object keys in order, so equal values are equal text whatever wrote them. */
-export function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (isRecord(value)) {
-    return `{${Object.keys(value).filter((key) => value[key] !== undefined).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value ?? null);
-}
 
 function parseApiKey(value: unknown): Credential | null {
   if (!isRecord(value) || value.type !== "api_key") return null;
@@ -179,12 +158,12 @@ export function parseModelSettings(value: unknown): ModelSettings {
   return out;
 }
 
-/** The value of one item as this version understands it; undefined when it does not. */
-function parseItemValue(key: string, value: unknown): unknown {
+/** The value of one model item as this version understands it; undefined when it does not. */
+export function parseModelItemValue(key: string, value: unknown): unknown {
   if (value === null) return null;
   if (key.startsWith(KEY_PREFIX)) return key.length > KEY_PREFIX.length && key.length <= 260 ? parseApiKey(value) ?? undefined : undefined;
   if (key === "models") return typeof value === "string" && value.length <= MAX_MODELS_JSON ? value : undefined;
-  if (key === "store") return typeof value === "string" && HASH.test(value) ? value : undefined;
+  if (key === "store") return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
   if (key === "default") {
     const parsed = parseModelSettings(isRecord(value) ? { defaultProvider: value.provider, defaultModel: value.model } : null);
     return parsed.defaultProvider || parsed.defaultModel ? { provider: parsed.defaultProvider, model: parsed.defaultModel } : undefined;
@@ -194,53 +173,8 @@ function parseItemValue(key: string, value: unknown): unknown {
   return undefined;
 }
 
-function parseItem(key: string, raw: unknown): SharedItem | null {
-  if (!isRecord(raw) || !Number.isSafeInteger(raw.n) || (raw.n as number) < 0) return null;
-  if (typeof raw.by !== "string" || !(COMPUTER_ID.test(raw.by) || (raw.by === "" && raw.n === 0))) return null;
-  const value = key === "on" ? (typeof raw.value === "boolean" ? raw.value : undefined) : parseItemValue(key, raw.value);
-  if (value === undefined) return null;
-  return { value, n: raw.n as number, by: raw.by };
-}
-
-const NEVER: SharedItem = { value: false, n: 0, by: "" };
-
-export function emptyDoc(): SharedDoc {
-  return { on: NEVER, items: {}, clock: 0 };
-}
-
-function isOn(doc: SharedDoc): boolean {
-  return doc.on.value === true;
-}
-
-function later(a: SharedItem, b: SharedItem): boolean {
-  return a.n > b.n || (a.n === b.n && a.by > b.by);
-}
-
-/** Without what no longer counts: everything while the group does not share, and items from before it started to. */
-function pruned(doc: SharedDoc): SharedDoc {
-  const items: Record<string, SharedItem> = {};
-  let clock = Math.max(doc.clock, doc.on.n);
-  for (const [key, item] of Object.entries(doc.items)) {
-    clock = Math.max(clock, item.n);
-    if (isOn(doc) && item.n >= doc.on.n) items[key] = item;
-  }
-  return { on: doc.on, items, clock };
-}
-
 export function parseSharedDoc(value: unknown): SharedDoc | null {
-  if (!isRecord(value) || !isRecord(value.items)) return null;
-  const on = parseItem("on", value.on);
-  if (!on) return null;
-  const entries = Object.entries(value.items);
-  if (entries.length > MAX_ITEMS) return null;
-  const items: Record<string, SharedItem> = {};
-  for (const [key, raw] of entries) {
-    // An item this version does not understand is left out, not refused: a newer computer may know more kinds.
-    const item = parseItem(key, raw);
-    if (item) items[key] = item;
-  }
-  const clock = Number.isSafeInteger(value.clock) && (value.clock as number) >= 0 ? value.clock as number : 0;
-  return pruned({ on, items, clock });
+  return parseDocWith(value, parseModelItemValue);
 }
 
 /** What another computer sent, or null when it is not an answer this version understands. */
@@ -249,7 +183,7 @@ export function parseSharedAnswer(value: unknown): SharedAnswer | null {
   const doc = parseSharedDoc(value.doc);
   if (!doc) return null;
   const signIns: Record<string, Credential> = {};
-  if (isRecord(value.signIns) && isOn(doc)) {
+  if (isRecord(value.signIns) && doc.on.value === true) {
     for (const [provider, entry] of Object.entries(value.signIns)) {
       if (!provider || provider.length > 256) continue;
       const credential = shareableSignIn(entry);
@@ -257,21 +191,6 @@ export function parseSharedAnswer(value: unknown): SharedAnswer | null {
     }
   }
   return { v: 2, computer: typeof value.computer === "string" ? value.computer.slice(0, 80) : "", doc, signIns };
-}
-
-/** Both computers' knowledge in one: of every value, the one set later. */
-export function mergeDocs(a: SharedDoc, b: SharedDoc): SharedDoc {
-  const items: Record<string, SharedItem> = { ...a.items };
-  for (const [key, item] of Object.entries(b.items)) {
-    const mine = items[key];
-    if (!mine || later(item, mine)) items[key] = item;
-  }
-  return pruned({ on: later(b.on, a.on) ? b.on : a.on, items, clock: Math.max(a.clock, b.clock) });
-}
-
-function live(doc: SharedDoc, key: string): unknown {
-  const item = isOn(doc) ? doc.items[key] : undefined;
-  return item && item.n >= doc.on.n ? item.value : null;
 }
 
 /** This computer's files as item values; a key with nothing behind it is absent. */
@@ -287,18 +206,12 @@ function localValues(local: LocalModels): Record<string, unknown> {
   return values;
 }
 
-function keysOf(...sources: Record<string, unknown>[]): string[] {
-  const keys = new Set<string>(FIXED_KEYS);
-  for (const source of sources) for (const key of Object.keys(source)) keys.add(key);
-  return [...keys];
-}
-
 /** Whether `key` is the API key of a provider this computer is signed in to: its sign-in stands in front of the group's key. */
 function shadowedBy(signedIn: ReadonlySet<string>, key: string): boolean {
   return key.startsWith(KEY_PREFIX) && signedIn.has(key.slice(KEY_PREFIX.length));
 }
 
-export class SharedModelsError extends Error {}
+export class SharedModelsError extends SharedSetError {}
 
 export interface SharedModelsDeps {
   /** `<agent dir>/pi-web`. */
@@ -324,15 +237,6 @@ export interface SharedModelsDeps {
   now?(): number;
 }
 
-interface State {
-  group: string;
-  doc: SharedDoc;
-  /** Each value of this computer's files when they were last compared, as `stable` text: a difference is a change made here. */
-  seen: Record<string, string>;
-  /** Providers whose group API key stood behind a sign-in of this computer then. */
-  shadowed: string[];
-}
-
 interface Borrowed {
   credential: Credential;
   from: string;
@@ -340,97 +244,62 @@ interface Borrowed {
 }
 
 /** This computer's part in the group's one set of models. */
-export class SharedModels {
+export class SharedModels extends SharedSet<LocalModels, SharedAnswer> {
   private readonly deps: SharedModelsDeps;
-  private stateCache: State | null | undefined;
   private borrowedCache: Record<string, Borrowed> | undefined;
   /** What 0.9.9 kept of this computer's own choices while it took its models from another; put back once. */
   private legacy: ModelSettings | null = null;
-  private syncedAt: number | null = null;
-  private attemptedAt = 0;
-  private failed = false;
-  private error: string | null = null;
-  private inflight: Promise<boolean> | null = null;
-  private wanted = false;
-  private soon: Promise<void> | null = null;
-  /** A round is between reading this computer's files and writing what it decided. */
-  private busy = false;
+  private pendingStoreText: string | null = null;
 
   constructor(deps: SharedModelsDeps) {
+    const config: SharedSetConfig<LocalModels> = {
+      dir: deps.dir,
+      stateFile: "shared-models.json",
+      label: "models",
+      fixedKeys: FIXED_KEYS,
+      group: deps.group,
+      fetchAnswer: deps.fetchAnswer,
+      poke: deps.poke,
+      changed: deps.changed,
+      now: deps.now,
+      local: {
+        read: () => deps.local.read(),
+        values: localValues,
+        ignoredKey: (local, key) => shadowedBy(new Set(local.signedIn), key),
+      },
+    };
+    super(config);
     this.deps = deps;
   }
 
-  private now(): number {
-    return this.deps.now?.() ?? Date.now();
+  protected override errorFor(message: string): Error {
+    return new SharedModelsError(message);
   }
 
-  private get stateFile(): string { return join(this.deps.dir, "shared-models.json"); }
-  /** What this computer's files held before the group's set replaced it, the last time it came to one. */
-  private get replacedFile(): string { return join(this.deps.dir, "shared-models-replaced.json"); }
+  protected override parseItemValue(key: string, value: unknown): unknown {
+    return parseModelItemValue(key, value);
+  }
+
+  protected override parseAnswerValue(raw: unknown): SharedAnswer | null {
+    return parseSharedAnswer(raw);
+  }
+
+  protected override async buildAnswerExtra(_group: SharedGroup, doc: SharedDoc): Promise<Record<string, unknown>> {
+    const on = doc.on.value === true;
+    return { signIns: on ? await this.deps.local.signIns() : {} };
+  }
+
   private get borrowedDir(): string { return join(this.deps.dir, "shared-models"); }
   private get borrowedFile(): string { return join(this.borrowedDir, "sign-ins.json"); }
 
-  private loadState(): State | null {
-    if (this.stateCache !== undefined) return this.stateCache;
-    let state: State | null = null;
-    try {
-      const value: unknown = JSON.parse(readFileSync(this.stateFile, "utf8"));
-      if (isRecord(value) && value.v === 2 && typeof value.group === "string") {
-        const doc = parseSharedDoc(value.doc);
-        if (doc) {
-          const seen: Record<string, string> = {};
-          if (isRecord(value.seen)) for (const [key, text] of Object.entries(value.seen)) if (typeof text === "string") seen[key] = text;
-          state = { group: value.group, doc, seen, shadowed: Array.isArray(value.shadowed) ? value.shadowed.filter((entry): entry is string => typeof entry === "string") : [] };
-        }
-      } else if (isRecord(value) && typeof value.source === "string") {
-        // 0.9.9: this computer took its models from one other computer. That is over;
-        // its own choices come back, and the copy of the other computer's files goes.
-        this.legacy = parseModelSettings(value.previous);
-        rmSync(this.stateFile, { force: true });
-        rmSync(this.borrowedDir, { recursive: true, force: true });
-      }
-    } catch { /* no file: the group does not share, as far as this computer knows */ }
-    this.stateCache = state;
-    return state;
-  }
-
-  private writeState(state: State | null): void {
-    this.stateCache = state;
-    if (!state) {
+  protected override handleLegacyState(value: unknown): void {
+    if (isRecord(value) && typeof value.source === "string") {
+      // 0.9.9: this computer took its models from one other computer. That is over;
+      // its own choices come back, and the copy of the other computer's files goes.
+      this.legacy = parseModelSettings(value.previous);
       rmSync(this.stateFile, { force: true });
-      return;
+      rmSync(this.borrowedDir, { recursive: true, force: true });
     }
-    mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 });
-    writePrivateFileAtomicSync(this.stateFile, `${JSON.stringify({ v: 2, ...state }, null, 2)}\n`);
-  }
-
-  /** What this computer knows for `group`; what it knew for another group is forgotten. */
-  private stateFor(group: SharedGroup): State {
-    const state = this.loadState();
-    if (state && state.group === group.id) return state;
-    if (state) this.forget();
-    return { group: group.id, doc: emptyDoc(), seen: {}, shadowed: [] };
-  }
-
-  /** Out of a group, or into another: nothing of the old one's set is this computer's business any more. Its files stay. */
-  private forget(): void {
-    const wasOn = this.isOn();
-    this.writeState(null);
-    this.setBorrowed({});
-    this.syncedAt = null;
-    this.error = null;
-    if (wasOn) this.deps.changed?.("mode");
-  }
-
-  /** Whether the group shares its models, as far as this computer knows. Answers from disk, before the relay is up. */
-  isOn(): boolean {
-    const state = this.loadState();
-    return !!state && isOn(state.doc);
-  }
-
-  /** How long ago the last round with the other computers was; Infinity before the first of this process. */
-  staleness(): number {
-    return this.syncedAt === null ? Infinity : this.now() - this.syncedAt;
   }
 
   private loadBorrowed(): Record<string, Borrowed> {
@@ -463,196 +332,56 @@ export class SharedModels {
     return true;
   }
 
+  protected override setBorrowedOnForget(): void {
+    this.setBorrowed({});
+  }
+
   /** The computer whose sign-in for `provider` this computer uses; null when it uses none of another computer's. */
   borrowedFrom(provider: string): { id: string; name: string } | null {
     const entry = this.isOn() ? this.loadBorrowed()[provider] : undefined;
     return entry ? { id: entry.from, name: entry.fromName } : null;
   }
 
-  status(): SharedModelsStatus {
-    const on = this.isOn();
+  override status(): SharedModelsStatus {
+    const base = super.status();
+    const on = base.on;
     return {
       on,
-      syncedAt: this.syncedAt,
-      error: this.error,
+      syncedAt: base.syncedAt,
+      error: base.error,
       borrowed: on ? Object.entries(this.loadBorrowed()).map(([provider, entry]) => ({ provider, from: entry.from, fromName: entry.fromName })) : [],
     };
   }
 
-  /**
-   * A round with the other computers unless the last one is younger than
-   * `maxAgeMs`. Resolves to whether what this computer holds is that fresh.
-   * One round at a time; after a failure the next unforced one waits.
-   */
-  async sync(maxAgeMs: number): Promise<boolean> {
-    const now = this.now();
-    if (this.syncedAt !== null && now - this.syncedAt <= maxAgeMs) return true;
-    if (this.inflight) return this.inflight.catch(() => false);
-    const gap = maxAgeMs <= 0 ? MIN_FORCED_GAP_MS : this.failed ? RETRY_AFTER_FAILURE_MS : 0;
-    if (this.attemptedAt && now - this.attemptedAt < gap) return false;
-    const group = this.deps.group();
-    if (!group) {
-      // In no group any more: what was the group's is forgotten. Not known: wait.
-      if (group === null && this.loadState()) this.forget();
-      this.attemptedAt = now;
-      this.failed = true;
-      return false;
-    }
-    return this.start(group);
-  }
-
-  private start(group: SharedGroup, intent?: "share" | "stop"): Promise<boolean> {
-    this.attemptedAt = this.now();
-    const run = this.round(group, intent).then(
-      () => {
-        this.failed = false;
-        return true;
-      },
-      (error: unknown) => {
-        this.failed = true;
-        this.error = error instanceof Error ? error.message : String(error);
-        if (intent) throw error;
-        return false;
-      },
-    ).finally(() => {
-      if (this.inflight === run) this.inflight = null;
-    });
-    this.inflight = run;
-    return run;
-  }
-
-  /**
-   * A round soon, whatever the gaps: something was changed on this computer, or
-   * another computer said it has news. Runs after a round that is under way,
-   * since that one may have read this computer's files before the change.
-   */
-  syncSoon(): void {
-    this.wanted = true;
-    if (this.soon) return;
-    this.soon = (async () => {
-      while (this.wanted) {
-        this.wanted = false;
-        if (this.inflight) await this.inflight.catch(() => undefined);
-        const group = this.deps.group();
-        if (!group) break;
-        await this.start(group).catch(() => undefined);
-      }
-    })().finally(() => {
-      this.soon = null;
-    });
-  }
-
-  /** Start or stop sharing, for the whole group. Any computer of it may. */
-  async setSharing(on: boolean): Promise<void> {
-    const group = this.deps.group();
-    if (group === undefined) throw new SharedModelsError("The relay is not connected. Try again when it is.");
-    if (!group) throw new SharedModelsError("This computer is not in a device group.");
-    if (this.inflight) await this.inflight.catch(() => undefined);
-    await this.start(group, on ? "share" : "stop");
-  }
-
-  /** This computer's values compared with when it last looked: what differs was changed here, and is set now. */
-  private fold(state: State, values: Record<string, unknown>, signedIn: ReadonlySet<string>, self: string): SharedDoc {
-    const n = state.doc.clock + 1;
-    let items: Record<string, SharedItem> | null = null;
-    for (const key of keysOf(values, state.doc.items, state.seen)) {
-      if (shadowedBy(signedIn, key)) continue;
-      const value = values[key] ?? null;
-      if (stable(value) === (state.seen[key] ?? "null")) continue;
-      (items ??= { ...state.doc.items })[key] = { value, n, by: self };
-    }
-    return items ? { on: state.doc.on, items, clock: n } : state.doc;
-  }
-
-  private seenOf(values: Record<string, unknown>, doc: SharedDoc): Record<string, string> {
-    const seen: Record<string, string> = {};
-    for (const key of keysOf(values, doc.items)) seen[key] = stable(values[key] ?? null);
-    return seen;
-  }
-
-  private async round(group: SharedGroup, intent?: "share" | "stop"): Promise<void> {
+  protected override async beforeRound(): Promise<void> {
     if (this.legacy) {
       const previous = this.legacy;
       this.legacy = null;
       await this.deps.local.writeSettings(previous);
     }
-    const asked = group.peers.filter((peer) => peer.online);
-    const answers = (await Promise.all(asked.map(async (peer) => ({
-      peer,
-      answer: parseSharedAnswer(await this.deps.fetchAnswer(peer.id).catch(() => null)),
-    }))));
-    const silent = answers.filter((entry) => !entry.answer).map((entry) => entry.peer.name || "A computer");
-
-    this.busy = true;
-    try {
-      await this.settle(group, intent, answers);
-    } finally {
-      this.busy = false;
-    }
-    this.syncedAt = this.now();
-    this.error = silent.length > 0 ? `${silent.join(", ")} did not answer with the group's models. It may need an update.` : null;
   }
 
-  /** The second half of a round: decide from this computer's files and the answers, write, remember. */
-  private async settle(group: SharedGroup, intent: "share" | "stop" | undefined, answers: { peer: SharedGroup["peers"][number]; answer: SharedAnswer | null }[]): Promise<void> {
-    // Up to the first write nothing waits: one state is read, compared and decided on.
-    const state = this.stateFor(group);
-    const wasOn = isOn(state.doc);
-    const local = this.deps.local.read();
-    const values = localValues(local);
+  protected override restoreShadowedKeys(local: LocalModels, shadowed: readonly string[], doc: SharedDoc, apply: Map<string, unknown>): void {
     const signedIn = new Set(local.signedIn);
-    const mine = intent === "stop"
-      ? { on: { value: false, n: state.doc.clock + 1, by: group.self }, items: {}, clock: state.doc.clock + 1 }
-      : wasOn ? this.fold(state, values, signedIn, group.self) : state.doc;
-    let doc = mine;
-    for (const entry of answers) if (entry.answer) doc = mergeDocs(doc, entry.answer.doc);
-
-    /** What to write to this computer's files: item key to value. */
-    const apply = new Map<string, unknown>();
-    // Sharing that was stopped and started again is a new set: this computer comes to it like a new one.
-    const sameSet = wasOn && isOn(doc) && doc.on.n === mine.on.n && doc.on.by === mine.on.by;
-    if (sameSet) {
-      for (const [key, item] of Object.entries(doc.items)) {
-        if (shadowedBy(signedIn, key)) continue;
-        const had = mine.items[key];
-        if (!had || had.n !== item.n || had.by !== item.by) apply.set(key, item.value);
-      }
-      // A sign-in of this computer went away: the group's key for that provider is this computer's again.
-      for (const provider of state.shadowed) {
-        const key = `${KEY_PREFIX}${provider}`;
-        if (!signedIn.has(provider) && live(doc, key) !== null) apply.set(key, live(doc, key));
-      }
-    } else if (isOn(doc) || intent === "share") {
-      // This computer comes to a set that exists, or starts one. Where the set has
-      // a value it counts; what only this computer has is added to it.
-      const n = doc.clock + 1;
-      if (!isOn(doc)) doc = { on: { value: true, n, by: group.self }, items: {}, clock: n };
-      const items = { ...doc.items };
-      for (const key of keysOf(values, doc.items)) {
-        if (shadowedBy(signedIn, key)) continue;
-        const shared = live(doc, key);
-        if (shared !== null) apply.set(key, shared);
-        else if (values[key] !== undefined) items[key] = { value: values[key], n, by: group.self };
-      }
-      doc = { on: doc.on, items, clock: Math.max(doc.clock, n) };
+    for (const provider of shadowed) {
+      const key = `${KEY_PREFIX}${provider}`;
+      if (!signedIn.has(provider) && live(doc, key) !== null) apply.set(key, live(doc, key));
     }
-    for (const [key, value] of apply) if (stable(value) === stable(values[key] ?? null)) apply.delete(key);
-    // Coming to a set replaces what this computer had where the set has a value:
-    // those values are kept aside once, in case they are wanted back.
-    if (!sameSet && apply.size > 0) {
-      const replaced = Object.fromEntries([...apply.keys()].filter((key) => values[key] !== undefined).map((key) => [key, values[key]]));
-      if (Object.keys(replaced).length > 0) {
-        mkdirSync(this.deps.dir, { recursive: true, mode: 0o700 });
-        writePrivateFileAtomicSync(this.replacedFile, `${JSON.stringify({ at: new Date(this.now()).toISOString(), replaced }, null, 2)}\n`);
-      }
-    }
+  }
 
+  protected override shadowedKeys(local: LocalModels, doc: SharedDoc): string[] {
+    return local.signedIn.filter((provider) => live(doc, `${KEY_PREFIX}${provider}`) !== null);
+  }
+
+  protected override async prepareWrite(ctx: SharedSetWriteContext<LocalModels, SharedAnswer>): Promise<SharedDoc> {
     // The catalogs travel apart from their hash. Without the file that hash
     // names, this computer does not take that value yet: the next round asks again.
-    let storeText: string | null = null;
-    const storeHash = apply.get("store");
+    let doc = ctx.doc;
+    this.pendingStoreText = null;
+    const storeHash = ctx.apply.get("store");
     if (typeof storeHash === "string") {
-      for (const entry of answers) {
+      let storeText: string | null = null;
+      for (const entry of ctx.answers) {
         if (!entry.answer || live(entry.answer.doc, "store") !== storeHash) continue;
         const text = await this.deps.fetchStore(entry.peer.id).catch(() => null);
         if (text !== null && text.length <= MAX_STORE && sha256(text) === storeHash) {
@@ -661,68 +390,20 @@ export class SharedModels {
         }
       }
       if (storeText === null) {
-        apply.delete("store");
+        ctx.apply.delete("store");
         const items = { ...doc.items };
-        if (mine.items.store) items.store = mine.items.store;
+        if (ctx.mine.items.store) items.store = ctx.mine.items.store;
         else delete items.store;
         doc = { ...doc, items };
+      } else {
+        this.pendingStoreText = storeText;
       }
     }
-
-    let changed = false;
-    let after = local;
-    const seen = this.seenOf(values, doc);
-    if (apply.size > 0) {
-      await this.write(apply, storeText, local);
-      changed = true;
-      // Only what was written is looked at again: anything else that changed
-      // meanwhile was changed here, and the next round must still see that.
-      after = this.deps.local.read();
-      const written = localValues(after);
-      for (const key of apply.keys()) seen[key] = stable(written[key] ?? null);
-    }
-    const on = isOn(doc);
-    this.writeState({
-      group: group.id,
-      doc,
-      seen: on ? seen : {},
-      shadowed: on ? after.signedIn.filter((provider) => live(doc, `${KEY_PREFIX}${provider}`) !== null) : [],
-    });
-
-    if (on) {
-      const mineNow = new Set([...Object.keys(after.apiKeys), ...after.signedIn]);
-      const answered = new Set(answers.filter((entry) => entry.answer).map((entry) => entry.peer.id));
-      const before = this.loadBorrowed();
-      const next: Record<string, Borrowed> = {};
-      // The computer a sign-in was borrowed from stays the one asked, while it still gives it.
-      for (const [provider, entry] of Object.entries(before)) {
-        if (!mineNow.has(provider) && !answered.has(entry.from) && group.peers.some((peer) => peer.id === entry.from)) next[provider] = entry;
-      }
-      const prefer = (entry: { peer: { id: string } }, provider: string) => before[provider]?.from === entry.peer.id ? 0 : 1;
-      for (const entry of answers) {
-        if (!entry.answer) continue;
-        for (const [provider, credential] of Object.entries(entry.answer.signIns)) {
-          if (mineNow.has(provider)) continue;
-          if (next[provider] && prefer(entry, provider) > 0) continue;
-          next[provider] = { credential, from: entry.peer.id, fromName: entry.answer.computer || entry.peer.name };
-        }
-      }
-      if (this.setBorrowed(next)) changed = true;
-    } else if (this.setBorrowed({})) {
-      changed = true;
-    }
-
-    if (on !== wasOn) this.deps.changed?.("mode");
-    else if (changed) this.deps.changed?.("data");
-    // A computer that lacks something this one knows asks now, instead of when it next needs a model.
-    if (this.deps.poke) {
-      for (const entry of answers) {
-        if (entry.answer && stable(mergeDocs(entry.answer.doc, doc)) !== stable(entry.answer.doc)) this.deps.poke(entry.peer.id);
-      }
-    }
+    return doc;
   }
 
-  private async write(apply: Map<string, unknown>, storeText: string | null, local: LocalModels): Promise<void> {
+  protected override async writeApply(apply: Map<string, unknown>, ctx: SharedSetWriteContext<LocalModels, SharedAnswer>): Promise<void> {
+    const local = ctx.local;
     const set: Record<string, Credential> = {};
     const remove: string[] = [];
     for (const [key, value] of apply) {
@@ -733,7 +414,8 @@ export class SharedModels {
     }
     if (Object.keys(set).length > 0 || remove.length > 0) await this.deps.local.writeApiKeys(set, remove);
     if (apply.has("models")) await this.deps.local.writeModelsJson(apply.get("models") as string | null);
-    if (apply.has("store")) await this.deps.local.writeModelsStore(apply.get("store") === null ? null : storeText);
+    if (apply.has("store")) await this.deps.local.writeModelsStore(apply.get("store") === null ? null : this.pendingStoreText);
+    this.pendingStoreText = null;
     if (apply.has("default") || apply.has("thinking") || apply.has("enabled")) {
       // All four keys go to the file together; the ones not changing keep this computer's value.
       const settings: ModelSettings = { ...local.settings };
@@ -748,33 +430,31 @@ export class SharedModels {
     }
   }
 
-  /**
-   * What this computer tells another computer of its group: the set as it knows
-   * it, with what was changed here since it last looked, and its own sign-ins
-   * to borrow. Null when it is in no group.
-   */
-  async answer(): Promise<SharedAnswer | null> {
-    const group = this.deps.group();
-    if (!group) return null;
-    let state = this.stateFor(group);
-    // Not while a round is deciding or writing: it would not see what is stamped here, and a
-    // half-written set would read as changes made here.
-    if (isOn(state.doc) && !this.busy) {
-      const local = this.deps.local.read();
-      const values = localValues(local);
-      const doc = this.fold(state, values, new Set(local.signedIn), group.self);
-      if (doc !== state.doc) {
-        state = { ...state, doc, seen: this.seenOf(values, doc) };
-        this.writeState(state);
+  protected override async afterWrite(ctx: SharedSetAfterWriteContext<LocalModels, SharedAnswer>): Promise<boolean> {
+    let changed = false;
+    if (ctx.on) {
+      const mineNow = new Set([...Object.keys(ctx.after.apiKeys), ...ctx.after.signedIn]);
+      const answered = new Set(ctx.answers.filter((entry) => entry.answer).map((entry) => entry.peer.id));
+      const before = this.loadBorrowed();
+      const next: Record<string, Borrowed> = {};
+      // The computer a sign-in was borrowed from stays the one asked, while it still gives it.
+      for (const [provider, entry] of Object.entries(before)) {
+        if (!mineNow.has(provider) && !answered.has(entry.from) && ctx.group.peers.some((peer) => peer.id === entry.from)) next[provider] = entry;
       }
+      const prefer = (entry: SharedSetAnswerEntry<SharedAnswer>, provider: string) => before[provider]?.from === entry.peer.id ? 0 : 1;
+      for (const entry of ctx.answers) {
+        if (!entry.answer) continue;
+        for (const [provider, credential] of Object.entries(entry.answer.signIns)) {
+          if (mineNow.has(provider)) continue;
+          if (next[provider] && prefer(entry, provider) > 0) continue;
+          next[provider] = { credential, from: entry.peer.id, fromName: entry.answer.computer || entry.peer.name };
+        }
+      }
+      if (this.setBorrowed(next)) changed = true;
+    } else if (this.setBorrowed({})) {
+      changed = true;
     }
-    const on = isOn(state.doc);
-    return {
-      v: 2,
-      computer: group.name,
-      doc: on ? state.doc : { on: state.doc.on, items: {}, clock: state.doc.clock },
-      signIns: on ? await this.deps.local.signIns() : {},
-    };
+    return changed;
   }
 
   /**
@@ -823,3 +503,5 @@ export class SharedModels {
     };
   }
 }
+
+export { FRESH_MS, RETRY_AFTER_FAILURE_MS, MIN_FORCED_GAP_MS };
