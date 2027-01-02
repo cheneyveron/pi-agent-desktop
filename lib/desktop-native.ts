@@ -381,6 +381,15 @@ export async function setAutostartNative(enabled: boolean): Promise<void> {
   if (!isTauriDesktop()) return;
   const { enable, disable } = await import("@tauri-apps/plugin-autostart");
   await (enabled ? enable() : disable());
+  if (!enabled) return;
+  try {
+    // macOS: the login item the plugin wrote also gets the rule that starts
+    // the app again when it dies. The switch itself has already succeeded.
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("autostart_changed");
+  } catch (error) {
+    console.error("Login item could not be set to restart the app:", error);
+  }
 }
 
 export async function quitAppNative(): Promise<void> {

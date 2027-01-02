@@ -25,6 +25,7 @@
     "allow-show-popup-menu",
     "allow-set-close-quits",
     "allow-quit-app",
+    "allow-autostart-changed",
     "allow-show-main-window-cmd",
     "allow-show-session-notification",
     "allow-app-ready",

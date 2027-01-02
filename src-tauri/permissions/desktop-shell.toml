@@ -39,6 +39,11 @@ description = "Allows the UI to quit the desktop application."
 commands.allow = ["quit_app"]
 
 [[permission]]
+identifier = "allow-autostart-changed"
+description = "Allows the UI to report that launch-at-login was switched, so the login item also restarts the app after a crash."
+commands.allow = ["autostart_changed"]
+
+[[permission]]
 identifier = "allow-show-main-window-cmd"
 description = "Allows the UI to show and focus the main window."
 commands.allow = ["show_main_window_cmd"]

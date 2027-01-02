@@ -182,29 +182,35 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.9.10
+            ## Pi Agent Desktop 0.9.11
 
-            ### Changed
+            ### Fixed
 
-            - **Shared models are one set for the whole device group.** In 0.9.9 a computer took its models from one other computer, and models could only be changed there. Now the group has one set: every computer holds the same API keys, custom models, enabled models and default model, and a change on any computer reaches the others. Computers that changed different things while apart both keep their change.
-            - **One switch for the group.** Settings › General › Remote relay › Shared models, on any computer, in its own window. The set starts from the models of the computer that turns it on; what only another computer has is added. Turning it off stops it for the group, and every computer keeps the keys and models it has.
-            - **Subscription sign-ins stay where you signed in.** A computer uses its own sign-in if it has one; otherwise it borrows the sign-in of a computer of the group that is online. To let a computer work alone, sign in on it too. Signing out of a borrowed sign-in signs out on the computer that holds it.
+            - **An unattended computer no longer loses a quarter of a core to notifications.** Every desktop notification left a thread waiting for a click until it was clicked or dismissed, and on macOS each of those re-checked Notification Center's whole list of delivered notifications on the main thread twice a second. On a computer nobody sits at, that grew to dozens of threads and 20–40 % of a core within days. A notification now costs nothing while it waits; clicking one still opens its session (macOS: one shared click handler; Windows and Linux: at most eight notifications wait for a click at a time, a ninth is still shown but does not report a click).
+            - **HTML previews no longer show a blank white frame in the remote view.** Viewing another computer of the device group showed HTML artifacts and inline previews as an empty white area: the remote window refused the inline frames previews run in. They now render there as they do in this computer's own window and in a browser.
+            - **The background service starts again if it dies.** When the app's local server process exits unexpectedly, the app starts it again on the same port (1 s after the first death, then 2, 4, … up to a minute between attempts) and reloads the window; the remote view reconnects or returns to this computer's own window. Runs that were in progress lived in the old process and ended with it: their transcript up to the last recorded message remains and the session can be continued.
 
-            Every computer of the group needs this version to take part; one still on 0.9.9 is shown in Settings as not answering, and what it had chosen there ends with its own model choices put back. The phone page and the relay are unchanged since 0.9.9.
+            ### New
+
+            - **The app comes back by itself (macOS).** With "Start at login" on, the login item now also restarts the app whenever it stops for any reason other than Quit (crash, force quit, killed); Quit stays quit. Existing installations get the new login item on first start without toggling anything in Settings.
+            - **After a crash, Windows starts the app again** through Windows Error Reporting (not after End Task).
 
             Bundled components: pi 1.11.0, pi-web 0.15.0 with selected upstream fixes through 0.25.0.
 
             ---
 
-            ## Pi Agent Desktop 0.9.10
+            ## Pi Agent Desktop 0.9.11
 
-            ### 变更
+            ### 修复
 
-            - **共用模型改为整个设备组共用一份。** 0.9.9 里是一台电脑改用另一台电脑的模型，并且只能在那台电脑上修改。现在设备组只有一份：每台电脑的 API key、自定义模型、启用的模型和默认模型都相同，在任何一台上修改都会同步到其他电脑。几台电脑在互相连不上时各自改了不同的项，重新连上后都会保留。
-            - **全组一个开关。** 设置 › 常规 › 远程中继 › 共用模型，在任意一台电脑自己的窗口里开关。以打开开关的那台电脑现有的模型为准，其他电脑独有的会并入。关闭后全组停止同步，每台电脑保留当时已有的 key 和模型。
-            - **订阅登录留在登录的那台电脑上。** 一台电脑有自己的登录就用自己的；没有的，借用组里在线电脑的登录。想让某台电脑独立工作，在它上面也登录一次。在借用的电脑上登出，会登出持有登录的那台电脑。
+            - **没人操作的电脑不会再被通知耗掉四分之一核 CPU。** 以前每一条桌面通知都留下一个线程等点击，直到被点掉或关掉；在 macOS 上每个这样的线程还每 0.5 秒在主线程上把通知中心里所有已送达的通知检查一遍。在没人坐的电脑上，几天就攒到几十个线程、占用 20–40% 的一个核。现在通知等待期间不花任何资源，点通知打开会话照常可用（macOS 共用一个点击处理；Windows 和 Linux 同一时刻最多 8 条通知等点击，第 9 条照常显示，只是点击不跳转）。
+            - **远程视图里的 HTML 预览不再是一片空白。** 在设备组里看另一台电脑时，HTML 工件和行内预览显示成空白：远程窗口拒绝了预览所用的内联帧。现在它和本机窗口、浏览器里一样能正常显示。
+            - **后台服务挂掉后会自动重启。** 本地服务进程意外退出时，应用会在同一端口把它重新拉起来（第一次 1 秒后重试，此后 2、4、… 最长一分钟一次），并刷新窗口；远程视图会重新连上，连不上就回到本机窗口。原先正在跑的会话在旧进程里，随它一起结束：已写入会话文件的记录还在，会话可以继续。
 
-            组里每台电脑都要升级到这一版才参与；仍在 0.9.9 的电脑会在设置里显示为没有应答，它之前选用的另一台电脑的模型会结束，并恢复它自己的模型选择。手机页面和中继自 0.9.9 起没有变化。
+            ### 新增
+
+            - **挂掉后自动拉起来（macOS）。** 打开“登录时启动”后，登录项现在除了开机自启，还会在应用因非正常退出（崩溃、强制退出、被杀）而停掉时把它再次启动；从菜单“退出”就是真的退出。已有安装首次启动时自动换成新的登录项，不用去设置里开关。
+            - **Windows 崩溃后由 Windows 错误报告重新启动应用**（“结束任务”不会）。
 
             内置组件版本：pi 1.11.0、pi-web 0.15.0（含上游至 0.25.0 的部分修复）。
           releaseDraft: true

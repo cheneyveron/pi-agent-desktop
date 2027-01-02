@@ -341,3 +341,13 @@ pub fn same_origin(candidate: &Url, app_url: &Url) -> bool {
         && candidate.host_str() == app_url.host_str()
         && candidate.port_or_known_default() == app_url.port_or_known_default()
 }
+
+/// What a window may navigate to: a page of the application it shows, or an
+/// inline frame document (`srcdoc`, `blank`). Both this computer's window and
+/// the remote window that shows another computer's page use this one rule: a
+/// window that checks only the origin cancels every `srcdoc` preview inside it
+/// on macOS (see `is_inline_frame_document`), which is what made HTML
+/// artifacts and "Run scripts" frames blank in the remote view.
+pub fn allows_window_navigation(url: &Url, origin: &Url) -> bool {
+    same_origin(url, origin) || is_inline_frame_document(url)
+}

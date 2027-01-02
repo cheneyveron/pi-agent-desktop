@@ -674,7 +674,7 @@ export const forkZhCNLocale = withForkMessages(zhCNLocale, {
     "appSettings.closeQuits": "关闭窗口时退出应用",
     "appSettings.closeQuitsHint": "关闭时，关窗只会把应用隐藏到 Dock / 系统托盘。",
     "appSettings.autostart": "开机自启",
-    "appSettings.autostartHint": "登录后自动启动，并隐藏在 Dock / 系统托盘。",
+    "appSettings.autostartHint": "登录后自动启动，并隐藏在 Dock / 系统托盘。在 macOS 上，应用意外退出后也会自动重新启动。",
     "appSettings.autostartError": "无法更改开机自启设置，请检查系统是否允许。",
     "appSettings.notifyOnComplete": "后台任务完成时发送系统通知",
     "appSettings.notifyOnCompleteHint": "仅在窗口处于后台时通知。",

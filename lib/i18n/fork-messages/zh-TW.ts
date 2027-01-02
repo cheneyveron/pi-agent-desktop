@@ -660,7 +660,7 @@ export const forkZhTWLocale = withForkMessages(zhTWLocale, {
     "appSettings.closeQuits": "關閉視窗時退出應用",
     "appSettings.closeQuitsHint": "關閉時，關閉視窗只會把應用隱藏到 Dock / 系統托盤。",
     "appSettings.autostart": "開機自啟",
-    "appSettings.autostartHint": "登入後自動啟動，並隱藏在 Dock / 系統匣。",
+    "appSettings.autostartHint": "登入後自動啟動，並隱藏在 Dock / 系統匣。在 macOS 上，應用程式意外結束後也會自動重新啟動。",
     "appSettings.autostartError": "無法變更開機自啟設定，請檢查系統是否允許。",
     "appSettings.notifyOnComplete": "後臺任務完成時傳送系統通知",
     "appSettings.notifyOnCompleteHint": "僅在視窗處於背景時通知。",

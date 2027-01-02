@@ -9,9 +9,7 @@ use super::webview_recovery;
 #[cfg(target_os = "macos")]
 use super::window_appkit::{self, set_title_keeping_traffic_lights};
 use crate::logging::{desktop_log, since_process_start_ms};
-use crate::native_prefs::{
-    is_inline_frame_document, read_stored_theme, same_origin, theme_bootstrap_script,
-};
+use crate::native_prefs::{allows_window_navigation, read_stored_theme, theme_bootstrap_script};
 #[cfg(not(target_os = "macos"))]
 use crate::native_prefs::{is_wayland, theme_background_color};
 use crate::shell::{open_external, schedule_reveal_after_page_load, WINDOW_LABEL};
@@ -38,8 +36,11 @@ pub(crate) const MAC_TRAFFIC_LIGHT_CENTRE_Y: f64 = 24.0;
 /// apart from the user opening the app.
 pub const AUTOSTART_ARG: &str = "--autostart";
 
+/// A start nobody is watching: at login, or by launchd after the app died.
+/// launchd also starts the app when the user opened it and it handed itself
+/// over (shell/supervisor.rs); that start shows its window like any other.
 pub fn launched_at_login() -> bool {
-    env::args().any(|arg| arg == AUTOSTART_ARG)
+    env::args().any(|arg| arg == AUTOSTART_ARG) && !super::supervisor::started_for_user()
 }
 
 pub fn build_window(app: &tauri::AppHandle, app_url: Url) -> tauri::Result<WebviewWindow> {
@@ -65,7 +66,7 @@ pub fn build_window(app: &tauri::AppHandle, app_url: Url) -> tauri::Result<Webvi
             if crate::backend::intercept_navigation(&navigation_app, WINDOW_LABEL, url) {
                 return false;
             }
-            if same_origin(url, &navigation_origin) || is_inline_frame_document(url) {
+            if allows_window_navigation(url, &navigation_origin) {
                 true
             } else {
                 open_external(url);

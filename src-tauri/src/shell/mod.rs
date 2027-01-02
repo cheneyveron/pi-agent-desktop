@@ -3,6 +3,7 @@ mod notification;
 mod platform_tray;
 pub mod popup;
 mod server;
+pub mod supervisor;
 mod webview_recovery;
 mod window;
 #[cfg(target_os = "macos")]
@@ -29,7 +30,8 @@ pub(crate) use notification::NOTIFICATION_CLICKED_EVENT;
 pub use platform_tray::build_linux_tray;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub use platform_tray::build_platform_tray;
-pub use server::{CloseQuits, DesktopApiToken, DesktopServer};
+pub use server::{server_restart_delay, CloseQuits, DesktopApiToken, DesktopServer};
+pub use supervisor::SUPERVISED_ENV;
 pub use webview_recovery::{is_rebuilding_main_window, on_main_window_destroyed};
 pub use window::{build_window, launched_at_login, AUTOSTART_ARG};
 
@@ -150,6 +152,68 @@ pub fn set_close_quits(app: AppHandle, quit: bool) -> Result<(), String> {
 pub fn quit_app(app: AppHandle) -> Result<(), String> {
     quit_application(&app);
     Ok(())
+}
+
+/// Settings switched launch-at-login: give a freshly written login item the
+/// rule that restarts the app when it dies (macOS; nothing to do elsewhere).
+#[tauri::command]
+pub fn autostart_changed(app: AppHandle) -> Result<(), String> {
+    #[cfg(all(target_os = "macos", feature = "custom-protocol"))]
+    match supervisor::upgrade_installed_agent(&app.package_info().name) {
+        Ok(true) => desktop_log(
+            &app,
+            "supervision: login item rewritten to restart the app if it dies",
+        ),
+        Ok(false) => {}
+        Err(error) => {
+            desktop_log(
+                &app,
+                &format!("supervision: login item not rewritten: {error}"),
+            );
+            return Err(error.to_string());
+        }
+    }
+    #[cfg(not(all(target_os = "macos", feature = "custom-protocol")))]
+    let _ = app;
+    Ok(())
+}
+
+/// Set when the app was asked to restart (after an update was installed, or
+/// by "reconnect" when the page cannot reach the local server).
+static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// The app is about to exit in order to restart. Under launchd the restarted
+/// app carries the login-start argument, so note now, while the windows still
+/// exist, whether it should show its window.
+pub fn restart_requested(app: &AppHandle) {
+    RESTART_REQUESTED.store(true, Ordering::SeqCst);
+    #[cfg(target_os = "macos")]
+    if supervisor::is_supervised() {
+        let visible = [WINDOW_LABEL, crate::backend::REMOTE_WINDOW]
+            .iter()
+            .filter_map(|label| app.get_webview_window(label))
+            .any(|window| window.is_visible().unwrap_or(false));
+        if visible {
+            if let Ok(state_dir) = app.path().app_data_dir() {
+                supervisor::show_window_after_relaunch(&state_dir);
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Last step of a restart, called when the event loop has ended. Under launchd
+/// (macOS, launch at login on) the process exits with a status launchd answers
+/// by starting the app again, from the binary now at its path. The successor
+/// Tauri would spawn from here belongs to this process's launchd job and is
+/// killed with it, which would leave nothing running. Everywhere else this
+/// returns and Tauri starts the successor.
+pub fn finish_restart(app: &AppHandle) {
+    if RESTART_REQUESTED.load(Ordering::SeqCst) && supervisor::is_supervised() {
+        desktop_log(app, "restart: exiting so that launchd starts the app again");
+        std::process::exit(supervisor::RELAUNCH_EXIT_CODE);
+    }
 }
 
 /// The UI's first screen is on the page: show the (hidden) window now.

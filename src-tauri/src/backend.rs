@@ -385,6 +385,65 @@ pub fn reopen_peer(app: &AppHandle) {
     }
 }
 
+/// This computer's server was started again after it died. The remote window
+/// reached the other computer through a port of the old process, so it is
+/// pointed at the new one; the relay connection needs a moment after a start,
+/// hence the retries. If the other computer cannot be reached any more, this
+/// computer's own window takes over.
+pub fn server_restarted(app: &AppHandle) {
+    let Some(id) = active_peer() else { return };
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        for attempt in 0..6 {
+            std::thread::sleep(std::time::Duration::from_secs(if attempt == 0 {
+                2
+            } else {
+                5
+            }));
+            if active_peer().as_deref() != Some(id.as_str()) {
+                return;
+            }
+            let address = crate::shell::local_server_url()
+                .ok_or_else(|| "no local server".to_string())
+                .and_then(|base| local_request(&base, "POST", &format!("/api/relay/peers/{id}")))
+                .ok()
+                .filter(|(status, _)| *status == 200)
+                .and_then(|(_, body)| parse_peer_address(&body));
+            let Some((url, name, own)) = address else {
+                continue;
+            };
+            let main = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let visible = main
+                    .get_webview_window(REMOTE_WINDOW)
+                    .is_some_and(|window| window.is_visible().unwrap_or(false));
+                if let Err(error) =
+                    show_peer_window(&main, &id, url, &name, own.as_deref(), visible)
+                {
+                    desktop_log(
+                        &main,
+                        &format!("backend: could not show computer {id} again: {error}"),
+                    );
+                }
+            });
+            return;
+        }
+        let main = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            desktop_log(
+                &main,
+                &format!("backend: computer {id} is not reachable after the server restart"),
+            );
+            let visible = main
+                .get_webview_window(REMOTE_WINDOW)
+                .is_some_and(|window| window.is_visible().unwrap_or(false));
+            if visible {
+                show_local(&main);
+            }
+        });
+    });
+}
+
 fn report_peer_failure(app: &AppHandle, error: &str) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
     app.dialog()
@@ -509,6 +568,8 @@ fn show_peer_window(
 /// nobody is sitting at. `open:<query>` replays a page's request for a session
 /// of a computer (`id=…&path=…`, percent-encoded as in `OPEN_URL`);
 /// `frame:<x>x<y>x<width>x<height>` places the window that is showing.
+/// `notify:<count>` posts that many session notifications the way the page
+/// does, to watch what unanswered notifications cost (shell/notification.rs).
 #[cfg(debug_assertions)]
 pub fn replay_debug_script(app: &AppHandle) {
     let Ok(script) = std::env::var("PI_DESKTOP_BACKEND_SCRIPT") else {
@@ -541,6 +602,25 @@ pub fn replay_debug_script(app: &AppHandle) {
                         }
                     });
                 }
+                continue;
+            }
+            if let Some(count) = step.strip_prefix("notify:") {
+                let count: u32 = count.parse().unwrap_or(1);
+                for number in 1..=count {
+                    let posted = crate::shell::show_session_notification(
+                        handle.clone(),
+                        format!("Debug notification {number}"),
+                        "Posted by PI_DESKTOP_BACKEND_SCRIPT".to_string(),
+                        Some(format!("debug-session-{number}")),
+                    );
+                    if let Err(error) = posted {
+                        desktop_log(&handle, &format!("debug notification failed: {error}"));
+                    }
+                }
+                desktop_log(
+                    &handle,
+                    &format!("backend: debug script posted {count} notifications"),
+                );
                 continue;
             }
             if let Some(query) = step.strip_prefix("open:") {
@@ -696,11 +776,14 @@ fn build_remote_window_with(
             if intercept_navigation(&handle, REMOTE_WINDOW, url) {
                 return false;
             }
+            // The remote window runs the other computer's page, previews and
+            // "Run scripts" frames included: the same rule as this computer's
+            // own window, so its `srcdoc` frames are not cancelled (blank).
             let within = REMOTE_ORIGIN
                 .lock()
                 .ok()
                 .and_then(|slot| slot.clone())
-                .is_some_and(|origin| crate::native_prefs::same_origin(url, &origin));
+                .is_some_and(|origin| crate::native_prefs::allows_window_navigation(url, &origin));
             if within {
                 true
             } else {

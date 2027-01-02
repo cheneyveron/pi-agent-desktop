@@ -35,9 +35,10 @@ use shell::build_macos_app_menu;
 use shell::build_platform_tray;
 use shell::popup::{show_popup_menu, PopupMenuSelection, POPUP_ID_PREFIX};
 use shell::{
-    app_ready, build_window, launched_at_login, open_external, quit_app, quit_application,
-    schedule_reveal_deadline, set_close_quits, show_main_window_cmd, show_session_notification,
-    window_painted, CloseQuits, DesktopApiToken, DesktopServer, AUTOSTART_ARG, WINDOW_LABEL,
+    app_ready, autostart_changed, build_window, launched_at_login, open_external, quit_app,
+    quit_application, schedule_reveal_deadline, set_close_quits, show_main_window_cmd,
+    show_session_notification, window_painted, CloseQuits, DesktopApiToken, DesktopServer,
+    AUTOSTART_ARG, WINDOW_LABEL,
 };
 #[cfg(target_os = "linux")]
 use shell::{build_linux_tray, show_main_window};
@@ -786,22 +787,39 @@ const SERVER_MONITOR_INTERVAL: Duration = Duration::from_secs(5);
 #[cfg(feature = "custom-protocol")]
 const SERVER_UNRESPONSIVE_AFTER: u32 = 2;
 
-/// Watches the packaged server and records what happened in `desktop.log`:
-/// the process dying on its own (with its exit status) and the process staying
-/// alive but no longer answering HTTP, which is what a hung UI looks like from
-/// the outside. Observation only: nothing is restarted or killed here.
+/// A restarted server that stayed up this long starts its next restart from the
+/// shortest delay again.
 #[cfg(feature = "custom-protocol")]
-fn spawn_server_monitor(app: AppHandle, address: SocketAddr, instance_id: String) {
+const SERVER_STABLE_AFTER: Duration = Duration::from_secs(300);
+
+/// Watches the packaged server. When the process dies on its own it is started
+/// again (same port, token and instance id, so the window's origin and stored
+/// state stay valid), waiting `server_restart_delay` between attempts, and the
+/// windows are reloaded onto the new server. Runs that were in progress lived
+/// in the dead process and are gone; their transcripts up to the last message
+/// written to the session file remain.
+///
+/// A process that is alive but no longer answers HTTP, which is what a hung UI
+/// looks like from the outside, is only recorded in `desktop.log`: it may be
+/// busy, and killing it would end runs that could still finish.
+#[cfg(feature = "custom-protocol")]
+fn spawn_server_monitor(app: AppHandle, launch: ServerLaunch) {
+    let address = launch.address();
     let _ = thread::Builder::new()
         .name("server-monitor".into())
         .spawn(move || {
             let mut failures = 0_u32;
             let mut first_failure: Option<Instant> = None;
+            let mut restart_failures = 0_u32;
+            let mut started_at = Instant::now();
             loop {
                 thread::sleep(SERVER_MONITOR_INTERVAL);
                 let Some(server) = app.try_state::<DesktopServer>() else {
                     return;
                 };
+                if server.is_stopped() {
+                    return;
+                }
                 match server.try_wait_child() {
                     Ok(None) => {}
                     Ok(Some(status)) => {
@@ -809,7 +827,59 @@ fn spawn_server_monitor(app: AppHandle, address: SocketAddr, instance_id: String
                             &app,
                             &format!("server process exited unexpectedly ({status}); see server.log"),
                         );
-                        return;
+                        if started_at.elapsed() >= SERVER_STABLE_AFTER {
+                            restart_failures = 0;
+                        }
+                        loop {
+                            restart_failures = restart_failures.saturating_add(1);
+                            let delay = shell::server_restart_delay(restart_failures);
+                            desktop_log(
+                                &app,
+                                &format!(
+                                    "restarting the server in {}s (attempt {restart_failures})",
+                                    delay.as_secs()
+                                ),
+                            );
+                            thread::sleep(delay);
+                            if server.is_stopped() {
+                                return;
+                            }
+                            match restart_packaged_server(&app, &server, &launch) {
+                                Ok(()) => break,
+                                Err(error) => {
+                                    if server.is_stopped() {
+                                        return;
+                                    }
+                                    desktop_log(
+                                        &app,
+                                        &format!(
+                                            "server restart failed: {error}\nserver.log tail:\n{}",
+                                            server_log_tail(&launch.log_path)
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        started_at = Instant::now();
+                        failures = 0;
+                        first_failure = None;
+                        desktop_log(
+                            &app,
+                            "server restarted; reloading the windows (runs that were in progress ended with the old process)",
+                        );
+                        let on_main = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Some(window) = on_main.get_webview_window(WINDOW_LABEL) {
+                                if let Err(error) = window.reload() {
+                                    desktop_log(
+                                        &on_main,
+                                        &format!("reload after server restart failed: {error}"),
+                                    );
+                                }
+                            }
+                            backend::server_restarted(&on_main);
+                        });
+                        continue;
                     }
                     Err(error) => {
                         desktop_log(&app, &format!("server status check failed: {error}"));
@@ -817,7 +887,7 @@ fn spawn_server_monitor(app: AppHandle, address: SocketAddr, instance_id: String
                     }
                 }
 
-                if server_identity_matches(address, &instance_id) {
+                if server_identity_matches(address, &launch.instance_id) {
                     if let Some(since) = first_failure.take() {
                         if failures >= SERVER_UNRESPONSIVE_AFTER {
                             desktop_log(
@@ -845,6 +915,29 @@ fn spawn_server_monitor(app: AppHandle, address: SocketAddr, instance_id: String
                 }
             }
         });
+}
+
+/// One restart attempt: start the process and wait until it answers. A process
+/// that never answers is ended, so the next attempt starts from nothing.
+#[cfg(feature = "custom-protocol")]
+fn restart_packaged_server(
+    app: &AppHandle,
+    server: &DesktopServer,
+    launch: &ServerLaunch,
+) -> io::Result<()> {
+    let mut command = launch.command(app)?;
+    server.respawn(&mut command)?;
+    let waited = wait_for_server(
+        server,
+        launch.address(),
+        &launch.instance_id,
+        &launch.log_path,
+        SERVER_START_TIMEOUT,
+    );
+    if waited.is_err() {
+        server.discard();
+    }
+    waited
 }
 
 #[cfg(feature = "custom-protocol")]
@@ -921,12 +1014,81 @@ fn server_log_tail(log_path: &Path) -> String {
     String::from_utf8_lossy(&bytes).trim().to_string()
 }
 
+/// Everything needed to start the packaged server, kept so the monitor can
+/// start it again exactly as it was.
+#[cfg(feature = "custom-protocol")]
+struct ServerLaunch {
+    node_path: PathBuf,
+    server_dir: PathBuf,
+    server_script: PathBuf,
+    log_path: PathBuf,
+    port: u16,
+    api_token: String,
+    instance_id: String,
+}
+
+#[cfg(feature = "custom-protocol")]
+impl ServerLaunch {
+    fn address(&self) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.port)
+    }
+
+    fn command(&self, app: &AppHandle) -> io::Result<Command> {
+        let stdout = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log_path)?;
+        let stderr = stdout.try_clone()?;
+
+        let mut command = Command::new(&self.node_path);
+        if let Ok(cache_dir) = app.path().app_cache_dir() {
+            command.env(COMPILE_CACHE_DIR_ENV, cache_dir.join("node-compile-cache"));
+        }
+        command
+            .arg(&self.server_script)
+            .current_dir(&self.server_dir)
+            .env("HOSTNAME", "127.0.0.1")
+            .env("PORT", self.port.to_string())
+            .env("NODE_ENV", "production")
+            .env("NEXT_TELEMETRY_DISABLED", "1")
+            .env("PI_WEB_PARENT_PID", std::process::id().to_string())
+            .env(DESKTOP_API_TOKEN_ENV, &self.api_token)
+            .env(DESKTOP_INSTANCE_ID_ENV, &self.instance_id)
+            // The shell's own launchd marker: sessions and the programs they
+            // start are not the supervised app.
+            .env_remove(shell::SUPERVISED_ENV)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr));
+
+        let shell_env = login_shell_env();
+        if let Some(path) = server_process_path(
+            &self.node_path,
+            shell_env.path.as_deref().unwrap_or_default(),
+        ) {
+            command.env("PATH", path);
+        }
+        // A value this process already has (launched from a terminal) wins.
+        for (name, value) in shell_env.forwarded {
+            if env::var_os(name).is_none_or(|current| current.is_empty()) {
+                command.env(name, value);
+            }
+        }
+
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        Ok(command)
+    }
+}
+
 #[cfg(feature = "custom-protocol")]
 fn start_packaged_server(
     app: &tauri::AppHandle,
     desktop_api_token: &str,
     desktop_instance_id: &str,
-) -> Result<(Url, DesktopServer), Box<dyn std::error::Error>> {
+) -> Result<(Url, DesktopServer, ServerLaunch), Box<dyn std::error::Error>> {
     let resource_dir = child_process_compatible_path(&app.path().resource_dir()?);
     let node_path = bundled_node_path(&resource_dir);
     if !node_path.is_file() {
@@ -955,71 +1117,42 @@ fn start_packaged_server(
 
     let log_dir = app.path().app_log_dir()?;
     fs::create_dir_all(&log_dir)?;
-    let log_path = log_dir.join("server.log");
-    let stdout = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)?;
-    let stderr = stdout.try_clone()?;
+    let launch = ServerLaunch {
+        node_path,
+        server_dir,
+        server_script,
+        log_path: log_dir.join("server.log"),
+        port: choose_port(app)?,
+        api_token: desktop_api_token.to_string(),
+        instance_id: desktop_instance_id.to_string(),
+    };
 
-    let port = choose_port(app)?;
-    let mut command = Command::new(&node_path);
-    if let Ok(cache_dir) = app.path().app_cache_dir() {
-        command.env(COMPILE_CACHE_DIR_ENV, cache_dir.join("node-compile-cache"));
-    }
-    command
-        .arg(&server_script)
-        .current_dir(&server_dir)
-        .env("HOSTNAME", "127.0.0.1")
-        .env("PORT", port.to_string())
-        .env("NODE_ENV", "production")
-        .env("NEXT_TELEMETRY_DISABLED", "1")
-        .env("PI_WEB_PARENT_PID", std::process::id().to_string())
-        .env(DESKTOP_API_TOKEN_ENV, desktop_api_token)
-        .env(DESKTOP_INSTANCE_ID_ENV, desktop_instance_id)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
+    let server = DesktopServer::spawn(&mut launch.command(app)?)?;
 
-    let shell_env = login_shell_env();
-    if let Some(path) =
-        server_process_path(&node_path, shell_env.path.as_deref().unwrap_or_default())
-    {
-        command.env("PATH", path);
-    }
-    // A value this process already has (launched from a terminal) wins.
-    for (name, value) in shell_env.forwarded {
-        if env::var_os(name).is_none_or(|current| current.is_empty()) {
-            command.env(name, value);
-        }
-    }
-
-    #[cfg(unix)]
-    command.process_group(0);
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
-
-    let server = DesktopServer::spawn(&mut command)?;
-
-    let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let timeout = if launched_at_login() {
         SERVER_START_TIMEOUT_AT_LOGIN
     } else {
         SERVER_START_TIMEOUT
     };
-    if let Err(error) = wait_for_server(&server, address, desktop_instance_id, &log_path, timeout) {
+    if let Err(error) = wait_for_server(
+        &server,
+        launch.address(),
+        desktop_instance_id,
+        &launch.log_path,
+        timeout,
+    ) {
         desktop_log(
             app,
             &format!(
                 "server start failed: {error}\nserver.log tail:\n{}",
-                server_log_tail(&log_path)
+                server_log_tail(&launch.log_path)
             ),
         );
         return Err(error.into());
     }
 
-    let url = format!("http://127.0.0.1:{port}").parse()?;
-    Ok((url, server))
+    let url = format!("http://127.0.0.1:{}", launch.port).parse()?;
+    Ok((url, server, launch))
 }
 
 #[cfg(test)]
@@ -1106,7 +1239,10 @@ mod tests {
         child_process_compatible_path, probe_server, response_has_instance_id,
         response_mismatch_reason,
     };
-    use super::{logging::format_utc_millis, native_prefs::is_inline_frame_document};
+    use super::{
+        logging::format_utc_millis,
+        native_prefs::{allows_window_navigation, is_inline_frame_document},
+    };
 
     use std::path::{Path, PathBuf};
 
@@ -1120,6 +1256,40 @@ mod tests {
             "https://example.com/srcdoc"
         )));
         assert!(!is_inline_frame_document(&parse("data:text/html,x")));
+    }
+
+    #[test]
+    fn both_windows_load_their_own_page_and_inline_frame_documents_only() {
+        let parse = |url: &str| tauri::Url::parse(url).unwrap();
+        // The local window's origin and the remote window's (the peer proxy port).
+        for origin in ["http://127.0.0.1:38471/", "http://127.0.0.1:52810/"] {
+            let origin = parse(origin);
+            let port = origin.port().unwrap();
+            for allowed in [
+                format!("http://127.0.0.1:{port}/"),
+                format!("http://127.0.0.1:{port}/session/abc?x=1"),
+                "about:srcdoc".to_string(),
+                "about:blank".to_string(),
+            ] {
+                assert!(
+                    allows_window_navigation(&parse(&allowed), &origin),
+                    "{allowed} is part of the page shown"
+                );
+            }
+            for refused in [
+                "http://127.0.0.1:1/".to_string(),
+                "https://example.com/".to_string(),
+                "about:config".to_string(),
+                "data:text/html,x".to_string(),
+                "file:///etc/hosts".to_string(),
+                "javascript:alert(1)".to_string(),
+            ] {
+                assert!(
+                    !allows_window_navigation(&parse(&refused), &origin),
+                    "{refused} must leave the window"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1350,6 +1520,23 @@ fn report_startup_failure(app: &AppHandle, error: &str) {
         .title("Pi Agent")
         .kind(MessageDialogKind::Error)
         .show(move |_| handle.exit(1));
+}
+
+#[cfg(windows)]
+fn register_windows_restart(app: &AppHandle) {
+    use windows_sys::Win32::System::Recovery::RegisterApplicationRestart;
+    // RESTART_NO_PATCH | RESTART_NO_REBOOT: an installer or a reboot starts the
+    // app its own way (the updater, the launch-at-login entry).
+    const FLAGS: u32 = 0x4 | 0x8;
+    let arguments = [0_u16];
+    // SAFETY: a NUL-terminated (empty) command line that outlives the call.
+    let result = unsafe { RegisterApplicationRestart(arguments.as_ptr(), FLAGS) };
+    if result < 0 {
+        desktop_log(
+            app,
+            &format!("restart after a crash could not be registered (0x{result:08x})"),
+        );
+    }
 }
 
 #[cfg(not(feature = "custom-protocol"))]
@@ -1623,6 +1810,7 @@ pub fn run() {
             show_popup_menu,
             set_close_quits,
             quit_app,
+            autostart_changed,
             show_main_window_cmd,
             show_session_notification,
             app_ready,
@@ -1646,6 +1834,30 @@ pub fn run() {
                     &format!("legacy identifier migration: {note}"),
                 );
             }
+            // Before anything is started: hand the app over to launchd when
+            // launch-at-login is on and launchd is not looking after this
+            // process yet (macOS; shell/supervisor.rs). Does not return then.
+            #[cfg(all(target_os = "macos", feature = "custom-protocol"))]
+            if let Ok(state_dir) = app.path().app_data_dir() {
+                let handle = app.handle().clone();
+                shell::supervisor::ensure(&app.package_info().name, &state_dir, &mut |line| {
+                    desktop_log(&handle, line)
+                });
+                // A local debug build may run beside the installed app.
+                #[cfg(not(debug_assertions))]
+                if !shell::supervisor::hold_instance_lock(&state_dir) {
+                    desktop_log(
+                        app.handle(),
+                        "another copy of the app is running on this data folder; exiting",
+                    );
+                    std::process::exit(0);
+                }
+            }
+            // Windows Error Reporting starts the app again after a crash or a
+            // hang (not after End Task, and only once it ran for a minute).
+            #[cfg(windows)]
+            register_windows_restart(app.handle());
+
             // The updater public key is embedded at compile time by the release
             // workflow. Local development builds intentionally omit it, which
             // keeps unsigned builds from accepting production updates.
@@ -1666,11 +1878,13 @@ pub fn run() {
             reconcile_webview_cache_for_version(app.handle());
             #[cfg(feature = "custom-protocol")]
             let started =
-                start_packaged_server(app.handle(), &server_api_token, &server_instance_id);
+                start_packaged_server(app.handle(), &server_api_token, &server_instance_id)
+                    .map(|(url, server, launch)| (url, server, Some(launch)));
             #[cfg(not(feature = "custom-protocol"))]
-            let started = start_development_server(app.handle());
+            let started = start_development_server(app.handle())
+                .map(|(url, server)| (url, server, None::<()>));
             match started {
-                Ok((url, server)) => {
+                Ok((url, server, launch)) => {
                     desktop_log(app.handle(), &format!("server ready at {url}"));
                     desktop_log(
                         app.handle(),
@@ -1681,13 +1895,11 @@ pub fn run() {
                     );
                     app.manage(server);
                     #[cfg(feature = "custom-protocol")]
-                    if let Some(port) = url.port() {
-                        spawn_server_monitor(
-                            app.handle().clone(),
-                            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
-                            server_instance_id.clone(),
-                        );
+                    if let Some(launch) = launch {
+                        spawn_server_monitor(app.handle().clone(), launch);
                     }
+                    #[cfg(not(feature = "custom-protocol"))]
+                    let _ = launch;
                     build_window(app.handle(), url)?;
                     // Safety net: whatever the page does, the hidden window appears.
                     schedule_reveal_deadline(app.handle());
@@ -1763,6 +1975,12 @@ pub fn run() {
         } if shell::is_rebuilding_main_window() => {
             api.prevent_exit();
         }
+        RunEvent::ExitRequested {
+            code: Some(tauri::RESTART_EXIT_CODE),
+            ..
+        } => {
+            shell::restart_requested(app_handle);
+        }
         RunEvent::Exit => {
             desktop_log(app_handle, "exit");
             #[cfg(target_os = "linux")]
@@ -1770,6 +1988,7 @@ pub fn run() {
             if let Some(server) = app_handle.try_state::<DesktopServer>() {
                 server.stop();
             }
+            shell::finish_restart(app_handle);
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {

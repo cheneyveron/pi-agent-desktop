@@ -1,6 +1,6 @@
 [package]
 name = "pi-agent-desktop"
-version = "0.9.10"
+version = "0.9.11"
 description = "Desktop shell for Pi Agent"
 authors = ["pi-agent-desktop contributors"]
 license = "MIT"
@@ -41,18 +41,20 @@ tauri-plugin-single-instance = "2"
 # Same versions wry already pulls in.
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Recovery", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Waits for a click on a notification body, which notify-rust does not on macOS.
+# Sets the identity notifications are posted under (src/shell/notification.rs),
+# the way the notification plugin does.
 mac-notification-sys = "0.6"
 # NSVisualEffectView behind the (transparent) webview: the sidebar material.
 window-vibrancy = "0.8"
 # Re-applies the traffic-light inset after AppKit's own title-bar layout
-# (`refresh_traffic_lights` in src/lib.rs). Same versions window-vibrancy
+# (`refresh_traffic_lights` in src/lib.rs), and posts notifications with one
+# click delegate (src/shell/notification.rs). Same versions window-vibrancy
 # already pulls in.
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSUserNotification"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Avoid libappindicator's GTK menu bridge, which can render blank labels under GNOME.

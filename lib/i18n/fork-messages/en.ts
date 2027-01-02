@@ -662,7 +662,7 @@ export const forkEnLocale = withForkMessages(enLocale, {
     "appSettings.closeQuits": "Quit when closing the window",
     "appSettings.closeQuitsHint": "When off, closing the window hides the app to the Dock / tray.",
     "appSettings.autostart": "Launch at login",
-    "appSettings.autostartHint": "Starts hidden in the Dock / system tray when you log in.",
+    "appSettings.autostartHint": "Starts hidden in the Dock / system tray when you log in. On macOS it is also started again if it stops unexpectedly.",
     "appSettings.autostartError": "Couldn't change the launch-at-login setting. Check that the system allows it.",
     "appSettings.notifyOnComplete": "Notify when a background agent finishes",
     "appSettings.notifyOnCompleteHint": "Only while the window is in the background.",

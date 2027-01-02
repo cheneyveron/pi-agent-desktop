@@ -1,7 +1,11 @@
 use std::{
     io,
     process::{Child, Command},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::Duration,
 };
 
 #[cfg(windows)]
@@ -11,13 +15,12 @@ use std::{
     process::Stdio,
 };
 #[cfg(unix)]
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::{thread, time::Instant};
 
 pub struct DesktopServer {
     child: Mutex<Option<ServerProcess>>,
+    /// Set by `stop()`: the app is quitting, so nothing may start the server again.
+    stopped: AtomicBool,
 }
 
 struct ServerProcess {
@@ -31,45 +34,63 @@ pub struct CloseQuits(pub Mutex<bool>);
 
 pub struct DesktopApiToken(pub String);
 
+/// How long the monitor waits before starting a server that died again: 1 s
+/// after the first death, doubling up to a minute. A server that dies on every
+/// start (a broken install, a port held by something else) is then retried once
+/// a minute instead of spinning.
+pub const SERVER_RESTART_MAX_DELAY: Duration = Duration::from_secs(60);
+
+pub fn server_restart_delay(consecutive_failures: u32) -> Duration {
+    let exponent = consecutive_failures.saturating_sub(1).min(6);
+    Duration::from_secs(1 << exponent).min(SERVER_RESTART_MAX_DELAY)
+}
+
 impl DesktopServer {
     pub fn empty() -> Self {
         Self {
             child: Mutex::new(None),
+            stopped: AtomicBool::new(false),
         }
     }
 
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        #[cfg(windows)]
-        command
-            .env("PI_DESKTOP_WAIT_FOR_JOB", "1")
-            .stdin(Stdio::piped());
-
-        let child = command.spawn()?;
-        #[cfg(windows)]
-        let process = {
-            let mut child = child;
-            let job = match server_job(&child) {
-                Ok(job) => Some(job),
-                Err(error) => {
-                    // A restrictive enclosing job can deny nested jobs. Keep the
-                    // server usable and fall back to its process handle on exit.
-                    eprintln!("Could not assign Pi server to a Windows job: {error}");
-                    None
-                }
-            };
-            let mut stdin = child.stdin.take().expect("piped server stdin");
-            if let Err(error) = stdin.write_all(&[1]) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error);
-            }
-            ServerProcess { child, job }
-        };
-        #[cfg(unix)]
-        let process = ServerProcess { child };
         Ok(Self {
-            child: Mutex::new(Some(process)),
+            child: Mutex::new(Some(spawn_process(command)?)),
+            stopped: AtomicBool::new(false),
         })
+    }
+
+    /// Starts the server again after it died on its own. Refused once the app
+    /// is quitting, and while a server process is still held and alive.
+    pub fn respawn(&self, command: &mut Command) -> io::Result<()> {
+        let Ok(mut guard) = self.child.lock() else {
+            return Err(io::Error::other("server state lock poisoned"));
+        };
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the app is quitting"));
+        }
+        if let Some(process) = guard.as_mut() {
+            if process.child.try_wait()?.is_none() {
+                return Err(io::Error::other("the server is still running"));
+            }
+        }
+        // Whatever the dead server left running in its process group (a shell
+        // command, a dev server an agent started) has no owner any more.
+        #[cfg(unix)]
+        if let Some(process) = guard.as_ref() {
+            unsafe {
+                libc::kill(-(process.child.id() as i32), libc::SIGTERM);
+            }
+        }
+        // Dropping the dead process also closes its Windows job, which ends
+        // the same leftovers there.
+        *guard = None;
+        *guard = Some(spawn_process(command)?);
+        Ok(())
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
     }
 
     pub fn try_wait_child(&self) -> io::Result<Option<std::process::ExitStatus>> {
@@ -82,7 +103,14 @@ impl DesktopServer {
         }
     }
 
+    /// The app is quitting: end the server for good.
     pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.discard();
+    }
+
+    /// Ends the current server process without forbidding the next one.
+    pub fn discard(&self) {
         let Ok(mut guard) = self.child.lock() else {
             return;
         };
@@ -98,6 +126,38 @@ impl DesktopServer {
             let _ = child.kill();
         }
     }
+}
+
+fn spawn_process(command: &mut Command) -> io::Result<ServerProcess> {
+    #[cfg(windows)]
+    command
+        .env("PI_DESKTOP_WAIT_FOR_JOB", "1")
+        .stdin(Stdio::piped());
+
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    let process = {
+        let mut child = child;
+        let job = match server_job(&child) {
+            Ok(job) => Some(job),
+            Err(error) => {
+                // A restrictive enclosing job can deny nested jobs. Keep the
+                // server usable and fall back to its process handle on exit.
+                eprintln!("Could not assign Pi server to a Windows job: {error}");
+                None
+            }
+        };
+        let mut stdin = child.stdin.take().expect("piped server stdin");
+        if let Err(error) = stdin.write_all(&[1]) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        ServerProcess { child, job }
+    };
+    #[cfg(unix)]
+    let process = ServerProcess { child };
+    Ok(process)
 }
 
 #[cfg(windows)]
@@ -170,6 +230,47 @@ fn terminate_process_tree(mut child: Child) {
 impl Drop for DesktopServer {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    #[test]
+    fn restart_delay_doubles_from_one_second_to_a_minute() {
+        let delays: Vec<u64> = (0..=9)
+            .map(|failures| server_restart_delay(failures).as_secs())
+            .collect();
+        assert_eq!(delays, [1, 1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        assert_eq!(server_restart_delay(u32::MAX), SERVER_RESTART_MAX_DELAY);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dead_server_is_started_again_but_never_after_stop() {
+        let server = DesktopServer::spawn(Command::new("/bin/sh").args(["-c", "exit 3"])).unwrap();
+        let status = loop {
+            if let Some(status) = server.try_wait_child().unwrap() {
+                break status;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(3));
+
+        let mut long_lived = Command::new("/bin/sleep");
+        long_lived.arg("30");
+        server.respawn(&mut long_lived).unwrap();
+        assert!(server.try_wait_child().unwrap().is_none());
+        // A live server is never replaced: that would orphan it.
+        assert!(server.respawn(&mut long_lived).is_err());
+
+        server.stop();
+        assert!(server.is_stopped());
+        assert!(server.try_wait_child().unwrap().is_none());
+        // Quitting wins over the monitor: nothing starts after stop().
+        assert!(server.respawn(&mut long_lived).is_err());
+        assert!(server.try_wait_child().unwrap().is_none());
     }
 }
 
