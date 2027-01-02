@@ -9,6 +9,12 @@ import { load as loadYaml } from "js-yaml";
 import lockfile from "proper-lockfile";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+export function notaryKeyId(notes) {
+  const keyId = /AuthKey_([A-Z0-9]{10})\.p8/.exec(notes)?.[1];
+  assert.ok(keyId, "Canonical signing record is missing the notary key filename");
+  return keyId;
+}
+
 export function parseMacOptions(args) {
   const options = { mode: "preflight" };
   for (const arg of args) {
@@ -104,8 +110,7 @@ export async function main(args) {
     run("scp", ["-q", join(output, "source.tar"), `macmini:${temp}/source.tar`]);
     ssh(`tar -xf '${temp}/source.tar' -C '${temp}/source' && rm '${temp}/source.tar'`);
     await progress(options.mode === "preflight" ? "preflight" : "building");
-    const keyId = /AuthKey_([A-Z0-9]{10})\.p8/.exec(signing.apple_developer_id.notary_api_key)?.[1];
-    assert.ok(keyId, "Canonical signing record is missing the notary key filename");
+    const keyId = notaryKeyId(signing.apple_developer_id.notary_api_key);
     const payload = {
       temp, sha, flags: options.mode === "preflight" ? ["--preflight"] : options.verificationOnly ? ["--verification-only"] : [],
       notaryKey: await readFile(`/ssd/appdata/secrets/pi-agent-desktop/apple/AuthKey_${keyId}.p8`, "utf8"),

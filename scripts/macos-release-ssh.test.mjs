@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { parseMacOptions, remoteBootstrap } from "./macos-release-ssh.mjs";
+import { notaryKeyId, parseMacOptions, remoteBootstrap } from "./macos-release-ssh.mjs";
 import { signingIdentity, validateMacHost, validateNotaryResult } from "./build-macos-release.mjs";
 
 const valid = { platform: "darwin", arch: "arm64", sdk: "27.2", freeBytes: 64 * 1024 ** 3, identities: `1) hash "${signingIdentity}"` };
@@ -44,4 +44,9 @@ test("existing release matrix and whole-matrix publish gate remain unchanged dur
   assert.match(workflow, /runner: windows-latest/);
   assert.match(workflow, /manifest:[\s\S]*?needs: build/);
   assert.doesNotMatch(workflow, /self-hosted/);
+});
+
+test("canonical notary notes resolve only a strict key filename, not a free-form path", () => {
+  assert.equal(notaryKeyId("apple/AuthKey_ABCD123456.p8 (team API key; notes)"), "ABCD123456");
+  for (const text of ["../../password", "AuthKey_short.p8", "no key"]) assert.throws(() => notaryKeyId(text));
 });

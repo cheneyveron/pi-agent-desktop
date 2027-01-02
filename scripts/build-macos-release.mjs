@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { copyFile, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { configureUpdaterPublicKey } from "./configure-updater-public-key.mjs";
@@ -53,6 +53,14 @@ export async function buildMacRelease({ root, preflight = false, verificationOnl
   const notaryArgs = ["--key", process.env.APPLE_API_KEY_PATH, "--key-id", process.env.APPLE_API_KEY, "--issuer", process.env.APPLE_API_ISSUER];
   run("xcrun", ["notarytool", "history", ...notaryArgs, "--output-format", "json"], { capture: true, timeout: 60_000 });
   run("cargo", ["--version"], { capture: true });
+  // Exercise noninteractive private-key access, not just certificate listing.
+  // This copy is disposable; no system binary or installed app is modified.
+  const probe = join(root, "signing-probe");
+  await copyFile("/usr/bin/true", probe);
+  try {
+    run("codesign", ["--force", "--timestamp", "--options", "runtime", "--sign", signingIdentity, probe], { timeout: 45_000 });
+    run("codesign", ["--verify", "--strict", probe], { timeout: 15_000 });
+  } finally { await rm(probe, { force: true }); }
   await configureUpdaterPublicKey({ publicKey: process.env.TAURI_UPDATER_PUBLIC_KEY, configPath: join(root, "src-tauri/tauri.conf.json") });
   const evidence = { schema: 1, sourceSha, mode: preflight ? "preflight" : verificationOnly ? "verification-only" : "release-build", sdk, identity: signingIdentity, startedAt: new Date().toISOString() };
   if (!preflight) {
@@ -74,9 +82,6 @@ export async function buildMacRelease({ root, preflight = false, verificationOnl
     const app = await exactlyOne("macos", ".app");
     const dmg = await exactlyOne("dmg", ".dmg");
     run("codesign", ["--verify", "--deep", "--strict", app]);
-    const details = run("codesign", ["-d", "--verbose=4", app], { capture: true });
-    // codesign details go to stderr; verify the designated requirement separately.
-    void details;
     run("codesign", ["--verify", "-R", 'anchor apple generic and certificate leaf[subject.OU] = "4635NH2359"', app]);
     run("xcrun", ["stapler", "validate", app]);
     run("spctl", ["--assess", "--type", "execute", app]);
