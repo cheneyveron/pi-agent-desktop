@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopTargetTriple } from "./desktop-platform.mjs";
+import { stagePortableMacNode } from "./portable-node.mjs";
 import { signDesktopResources, wantsDeveloperIdSigning } from "./macos-codesign.mjs";
 import { assertPayloadClean, findLocalConfigDirs, pruneLocalConfig } from "./packaged-payload.mjs";
 import { piPackageDirNames } from "./pi-packages.mjs";
@@ -403,8 +404,7 @@ async function bundleNodeRuntime() {
     const contentsDir = join(serverHelperDir, "Contents");
     binaryPath = join(contentsDir, "MacOS", "node");
     await mkdir(dirname(binaryPath), { recursive: true });
-    await copyFile(process.execPath, binaryPath);
-    await chmod(binaryPath, 0o755);
+    await stagePortableMacNode(binaryPath);
     await copyFile(
       join(rootDir, "desktop", "server-helper-Info.plist"),
       join(contentsDir, "Info.plist"),
