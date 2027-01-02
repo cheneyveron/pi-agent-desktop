@@ -887,7 +887,30 @@ function rehypeDisplayMathSource() {
   };
 }
 
+/**
+ * hast-util-raw 9.1.1+ drops the blank line a fence starts with: parse5 skips a newline right after
+ * `<pre>`, and there `<code>` does not end that (syntax-tree/hast-util-raw#34). A comment does, and
+ * the sanitizer that follows removes it.
+ */
+function keepLeadingBlankLines(parent: HastRoot | HastElement): void {
+  for (const child of parent.children) {
+    if (child.type !== "element") continue;
+    const code = child.tagName === "pre" ? child.children[0] : undefined;
+    if (code?.type !== "element") {
+      keepLeadingBlankLines(child);
+      continue;
+    }
+    const text = code.children[0];
+    if (text?.type === "text" && text.value.startsWith("\n")) code.children.unshift({ type: "comment", value: "" });
+  }
+}
+
+function preserveFenceWhitespace() {
+  return keepLeadingBlankLines;
+}
+
 export const markdownRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
+  preserveFenceWhitespace,
   rehypeRaw,
   [rehypeSanitize, markdownSanitizeSchema],
   rehypeMatchClobberedIds,
@@ -921,6 +944,7 @@ function markdownHeadingAnchors() {
 // A document whose `#fragment` links lead to its headings (Settings › Skills).
 // Anchors come before KaTeX, which writes each formula's text twice.
 export const markdownDocumentRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
+  preserveFenceWhitespace,
   rehypeRaw,
   [rehypeSanitize, markdownSanitizeSchema],
   markdownHeadingAnchors,
@@ -929,6 +953,7 @@ export const markdownDocumentRehypePlugins: ReactMarkdownOptions["rehypePlugins"
 ];
 
 export const markdownPreviewRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
+  preserveFenceWhitespace,
   rehypeRaw,
   [rehypeSanitize, markdownSanitizeSchema],
   rehypeMatchClobberedIds,
