@@ -140,3 +140,28 @@ are outside this migration's mutations.
 Mac temporary directories from all attempts were removed. Only ignored Hermes
 progress/evidence and this reviewed source worktree remain. Production publishing
 is not migrated by this stage; the remaining cutover work above is still required.
+
+## Isolated signing repair verification (2027-01-02)
+
+- Implementation commit `dc519c6db1deb767f0e40e09e5622237386f05e8` passed
+  the real `node scripts/macos-release-ssh.mjs` preflight: SDK 27.2,
+  canonical notary authentication, timestamped hardened-runtime codesign probe
+  and strict signature verification. Evidence records `isolated-keychain`.
+- `--build --verification-only` then passed npm installation, Next production
+  build, payload canary and credential scan, and Developer ID signing of six
+  native modules plus the Node helper. No `errSecInternalComponent` recurred.
+- The build stopped correctly at `desktop:verify`: the copied Homebrew Node
+  executable depends on `@rpath/libnode.147.dylib`, which is not in the packaged
+  helper. This is a separate runtime portability blocker, not a keychain failure.
+  Rust/Tauri compilation, app/DMG notarization and installer verification were
+  **not reached**. No installer or notarization submission was produced.
+- Host user search list was verified restored exactly to nest-signing then
+  login. Invocation temp directories, imported keychain and host lock were
+  removed. No existing keychain ACL/default, Mac checkout, or installed app
+  was changed. Dependencies/build output existed only in the removed temp tree.
+- Focused tests: 13 passed. Release tooling: 193 passed, 3 platform skips.
+  Lint, TypeScript no-emit and whitespace checks passed. Full application suite
+  was not rerun for this follow-up signing-only patch.
+
+Production remains on hosted macOS. Resolve portable Node staging and complete
+all cutover requirements before claiming that Mac mini releases are ready.
