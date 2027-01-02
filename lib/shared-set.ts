@@ -264,6 +264,7 @@ export class SharedSet<L, A extends SharedSetAnswer = SharedSetAnswer> {
   }
 
   protected parseItemValue(_key: string, _value: unknown): unknown {
+    void _key; void _value;
     return undefined;
   }
 
@@ -273,6 +274,7 @@ export class SharedSet<L, A extends SharedSetAnswer = SharedSetAnswer> {
 
   /** Extra fields of the answer besides v/computer/doc (models: signIns). */
   protected async buildAnswerExtra(_group: SharedGroup, _doc: SharedSetDoc, _local: L): Promise<Record<string, unknown>> {
+    void _group; void _doc; void _local;
     return {};
   }
 
@@ -285,9 +287,12 @@ export class SharedSet<L, A extends SharedSetAnswer = SharedSetAnswer> {
   }
 
   /** Keys restored after a local override of a shared item went away (models sign-ins). */
-  protected restoreShadowedKeys(_local: L, _shadowed: readonly string[], _doc: SharedSetDoc, _apply: Map<string, unknown>): void {}
+  protected restoreShadowedKeys(_local: L, _shadowed: readonly string[], _doc: SharedSetDoc, _apply: Map<string, unknown>): void {
+    void _local; void _shadowed; void _doc; void _apply;
+  }
 
   protected shadowedKeys(_local: L, _doc: SharedSetDoc): string[] {
+    void _local; void _doc;
     return [];
   }
 
@@ -296,10 +301,13 @@ export class SharedSet<L, A extends SharedSetAnswer = SharedSetAnswer> {
     return ctx.doc;
   }
 
-  protected async writeApply(_apply: Map<string, unknown>, _ctx: SharedSetWriteContext<L, A>): Promise<void> {}
+  protected async writeApply(_apply: Map<string, unknown>, _ctx: SharedSetWriteContext<L, A>): Promise<void> {
+    void _apply; void _ctx;
+  }
 
   /** After the files and state were written; returns whether anything changed for listeners. */
   protected async afterWrite(_ctx: SharedSetAfterWriteContext<L, A>): Promise<boolean> {
+    void _ctx;
     return false;
   }
 
@@ -311,7 +319,9 @@ export class SharedSet<L, A extends SharedSetAnswer = SharedSetAnswer> {
     writePrivateFileAtomicSync(this.replacedFile, `${JSON.stringify({ at: new Date(at).toISOString(), replaced }, null, 2)}\n`);
   }
 
-  protected handleLegacyState(_value: unknown): void {}
+  protected handleLegacyState(_value: unknown): void {
+    void _value;
+  }
 
   protected errorFor(message: string): Error {
     return new SharedSetError(message);

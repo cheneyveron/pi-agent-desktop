@@ -182,35 +182,25 @@ jobs:
           releaseName: pi-agent-desktop v__VERSION__
           releaseCommitish: ${{ github.sha }}
           releaseBody: |
-            ## Pi Agent Desktop 0.9.11
-
-            ### Fixed
-
-            - **An unattended computer no longer loses a quarter of a core to notifications.** Every desktop notification left a thread waiting for a click until it was clicked or dismissed, and on macOS each of those re-checked Notification Center's whole list of delivered notifications on the main thread twice a second. On a computer nobody sits at, that grew to dozens of threads and 20–40 % of a core within days. A notification now costs nothing while it waits; clicking one still opens its session (macOS: one shared click handler; Windows and Linux: at most eight notifications wait for a click at a time, a ninth is still shown but does not report a click).
-            - **HTML previews no longer show a blank white frame in the remote view.** Viewing another computer of the device group showed HTML artifacts and inline previews as an empty white area: the remote window refused the inline frames previews run in. They now render there as they do in this computer's own window and in a browser.
-            - **The background service starts again if it dies.** When the app's local server process exits unexpectedly, the app starts it again on the same port (1 s after the first death, then 2, 4, … up to a minute between attempts) and reloads the window; the remote view reconnects or returns to this computer's own window. Runs that were in progress lived in the old process and ended with it: their transcript up to the last recorded message remains and the session can be continued.
+            ## Pi Agent Desktop 0.9.12
 
             ### New
 
-            - **The app comes back by itself (macOS).** With "Start at login" on, the login item now also restarts the app whenever it stops for any reason other than Quit (crash, force quit, killed); Quit stays quit. Existing installations get the new login item on first start without toggling anything in Settings.
-            - **After a crash, Windows starts the app again** through Windows Error Reporting (not after End Task).
+            - **Shared subagent profiles across the device group (Settings › Remote relay › Shared subagents).** Every computer of the group now shares one set of user-level subagent profiles (`~/.pi/agent/agents/*.md`) and the group-relevant subagent settings (the built-in switch and which built-in profiles are off), in the same way Shared models works. A change or removal on any computer reaches the others. A group that already had Shared models on starts sharing subagents with this update; the first round merges instead of replacing: profiles only one computer has are added everywhere, and when the same name differs the newest file wins, with the replaced file kept in a backup directory (`pi-web/shared-subagents-replaced/`). Project profiles and machine-specific settings such as concurrent sub-agent count stay local.
+            - **Profiles that name something another computer lacks still arrive.** The Agents settings list marks them "Not fully usable" and names what is missing (model, tool, MCP server or skill); running them keeps the existing fallback behaviour. Profile names are cleaned, sizes are limited, and items are accepted only from approved computers of the group over the encrypted relay.
+            - **Mixed versions keep working.** A computer still on 0.9.11 ignores the new subagent sharing without losing anything and keeps using Shared models as before; it joins subagent sharing after it is updated.
 
             Bundled components: pi 1.11.0, pi-web 0.15.0 with selected upstream fixes through 0.25.0.
 
             ---
 
-            ## Pi Agent Desktop 0.9.11
-
-            ### 修复
-
-            - **没人操作的电脑不会再被通知耗掉四分之一核 CPU。** 以前每一条桌面通知都留下一个线程等点击，直到被点掉或关掉；在 macOS 上每个这样的线程还每 0.5 秒在主线程上把通知中心里所有已送达的通知检查一遍。在没人坐的电脑上，几天就攒到几十个线程、占用 20–40% 的一个核。现在通知等待期间不花任何资源，点通知打开会话照常可用（macOS 共用一个点击处理；Windows 和 Linux 同一时刻最多 8 条通知等点击，第 9 条照常显示，只是点击不跳转）。
-            - **远程视图里的 HTML 预览不再是一片空白。** 在设备组里看另一台电脑时，HTML 工件和行内预览显示成空白：远程窗口拒绝了预览所用的内联帧。现在它和本机窗口、浏览器里一样能正常显示。
-            - **后台服务挂掉后会自动重启。** 本地服务进程意外退出时，应用会在同一端口把它重新拉起来（第一次 1 秒后重试，此后 2、4、… 最长一分钟一次），并刷新窗口；远程视图会重新连上，连不上就回到本机窗口。原先正在跑的会话在旧进程里，随它一起结束：已写入会话文件的记录还在，会话可以继续。
+            ## Pi Agent Desktop 0.9.12
 
             ### 新增
 
-            - **挂掉后自动拉起来（macOS）。** 打开“登录时启动”后，登录项现在除了开机自启，还会在应用因非正常退出（崩溃、强制退出、被杀）而停掉时把它再次启动；从菜单“退出”就是真的退出。已有安装首次启动时自动换成新的登录项，不用去设置里开关。
-            - **Windows 崩溃后由 Windows 错误报告重新启动应用**（“结束任务”不会）。
+            - **设备组共用子代理配置（设置 › 远程中继 › 共用子代理）。** 组里所有电脑现在像共用模型一样共用一套用户级子代理档案（`~/.pi/agent/agents/*.md`）和与组相关的子代理设置（内置子代理开关、哪些内置档案被关闭）。在任何一台电脑上修改或删除都会同步到其他电脑。已经开着共用模型的组在更新后自动开启共用子代理；第一轮是合并而不是覆盖：只有一台电脑有的档案会加到每台电脑上，同名但内容不同的以较新的文件为准，被替换的档案保存在备份目录（`pi-web/shared-subagents-replaced/`）里。项目自己的档案和并发子代理数等机器相关设置不共享。
+            - **档案里写了别的电脑没有的模型、工具、MCP 服务器或技能时仍然会同步过去。** 子代理设置列表会把它标为“在本机不完全可用”并列出缺的东西；实际运行沿用现有的回退行为。档案文件名会清洗，大小有限制，只接受设备组里已批准电脑经端到端中继发来的项。
+            - **混合版本照常工作。** 仍在 0.9.11 的电脑会忽略新的共用子代理，不会丢东西，共用模型照常可用；它更新之后就会加入共用子代理。
 
             内置组件版本：pi 1.11.0、pi-web 0.15.0（含上游至 0.25.0 的部分修复）。
           releaseDraft: true
