@@ -111,3 +111,29 @@ a rerun is a new, disposable verification build.
 Do not dispatch `release.yml` for v0.9.13: it is already published at
 `d13a74d036b2530f341d47b0e8118b856377d08e`. Existing releases and local deployment
 are outside this migration's mutations.
+
+## Validation on 2027-01-02 (Hermes -> Mac mini)
+
+- Both existing Mac checkouts were clean and left at their existing commits.
+- arm64 Node 26.14.0, SDK 27.2, Rust stable, approximately 64 GiB available.
+- `notarytool history` authenticated successfully with the canonical API key.
+- Merely listing the expected Developer ID identity passed, but the stronger
+  disposable `/usr/bin/true` copy signing probe failed over noninteractive SSH:
+  `codesign: errSecInternalComponent`. This is a **real blocking preflight**;
+  no npm install, full build or notarization submission was attempted on Mac.
+- The Mac runbook requires the owner to unlock the login keychain when SSH
+  signing fails: `security unlock-keychain ~/Library/Keychains/login.keychain-db`
+  in an owner-controlled Mac terminal. Do not put its password in SSH argv or
+  the repository. If it still fails, review that certificate private key's
+  noninteractive codesign access on the Mac before retrying the preflight.
+- The weaker initial preflight succeeded before the signing probe was added;
+  that evidence is **not** proof that a release can be signed.
+- Hermes: after isolated-worktree `npm ci`, `npm test` passed (5,004 passed,
+  13 skipped); `npm run test:release-tools` passed (190 passed, 3 skipped);
+  `npm run lint`, `tsc --noEmit`, and `git diff --check` passed. The first
+  release-tools attempt lacked worktree-local node_modules, was corrected by
+  `npm ci`, and was rerun successfully without changing/removing tests.
+
+Mac temporary directories from all attempts were removed. Only ignored Hermes
+progress/evidence and this reviewed source worktree remain. Production publishing
+is not migrated by this stage; the remaining cutover work above is still required.

@@ -132,7 +132,10 @@ export async function main(args) {
       const evidence = JSON.parse(await readFile(join(output, "macos-build-evidence.json"), "utf8"));
       assert.equal(evidence.sourceSha, sha);
       for (const artifact of evidence.artifacts) {
-        assert.ok(artifact.path.startsWith(`${temp}/source/src-tauri/target/aarch64-apple-darwin/release/bundle/`));
+        // macOS canonicalizes /tmp to /private/tmp in process.cwd().
+        const canonicalPath = artifact.path.replace(/^\/private\/tmp\//, "/tmp/");
+        assert.ok(canonicalPath.startsWith(`${temp}/source/src-tauri/target/aarch64-apple-darwin/release/bundle/`));
+        assert.ok(!canonicalPath.split("/").includes(".."), "Invalid artifact path");
         const name = artifact.path.split("/").at(-1);
         // scp remote paths contain product spaces; modern scp uses SFTP.
         run("scp", ["-q", `macmini:${artifact.path}`, join(output, name)], { timeout: 180_000 });
