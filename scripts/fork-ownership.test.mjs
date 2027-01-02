@@ -203,7 +203,7 @@ test("high and medium overlaps require review; low-only does not", () => {
 
 test("untouched and ignored files never trigger review", () => {
   const result = classifyIncomingChanges(
-    ["app/api/plugins/route.ts", "lib/shell-words.ts", "package-lock.json", ""],
+    ["lib/upstream-untouched-fixture.ts", "lib/shell-words.ts", "package-lock.json", ""],
     manifest,
     ["package-lock.json", "components/desktop/DesktopTitleBar.tsx"],
   );

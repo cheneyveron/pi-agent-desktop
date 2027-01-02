@@ -683,9 +683,9 @@
       "reason": "Drop files on the file tree to upload them (F4)."
     },
     "hooks/useI18n.tsx": {
-      "risk": "low",
-      "drift": 22,
-      "structuralDrift": 22,
+      "risk": "medium",
+      "drift": 72,
+      "structuralDrift": 72,
       "disposition": "accepted",
       "reason": "Desktop locale wiring (native menus follow the UI language)."
     },
@@ -767,9 +767,9 @@
       "reason": "Backports upstream fix #1754 ahead of the next merge; on merge prefer upstream's version and re-check the fork lines around it. Drops terminal escapes a model writes into its reply."
     },
     "lib/api-types.ts": {
-      "risk": "low",
-      "drift": 19,
-      "structuralDrift": 19,
+      "risk": "medium",
+      "drift": 77,
+      "structuralDrift": 77,
       "disposition": "accepted",
       "reason": "API types for pi 1.2-1.9 adaptations, terminal preferences and the split composer controls (#89). Fork update types already moved to lib/app-update-types.ts."
     },
@@ -942,9 +942,9 @@
       "reason": "Configurable HTTP proxy for outbound traffic and an identity probe that does not load the pi SDK (packaged startup)."
     },
     "lib/i18n/format.ts": {
-      "risk": "low",
-      "drift": 27,
-      "structuralDrift": 27,
+      "risk": "medium",
+      "drift": 30,
+      "structuralDrift": 30,
       "disposition": "accepted",
       "reason": "Sidebar row time formatting (#78). A new helper beside upstream's; conflicts are textual."
     },
@@ -1166,9 +1166,9 @@
       "reason": "Sanitizes the agent shell/PowerShell environment (#1676) plus 2026-12 health-check fixes. Incoming changes must keep the scrubbed variable list."
     },
     "lib/provider-credential-store.ts": {
-      "risk": "low",
-      "drift": 9,
-      "structuralDrift": 9,
+      "risk": "medium",
+      "drift": 84,
+      "structuralDrift": 84,
       "disposition": "accepted",
       "reason": "Backports upstream fix #1677 ahead of the next merge; on merge prefer upstream's version and re-check the fork lines around it. Atomic writes of auth.json."
     },
@@ -1299,9 +1299,9 @@
       "reason": "Routes homedir() through userHome() so Next's file tracer stops folding it into a build-time glob of the whole user profile — the walk that made every Windows build fail. One import plus call swaps; conflicts here would be textual."
     },
     "lib/slash-display.ts": {
-      "risk": "low",
-      "drift": 21,
-      "structuralDrift": 21,
+      "risk": "medium",
+      "drift": 39,
+      "structuralDrift": 39,
       "disposition": "accepted",
       "reason": "Bounded first message in the session list."
     },
@@ -1468,6 +1468,90 @@
       "structuralDrift": 9,
       "disposition": "accepted",
       "reason": "A phone on the relay gets the device account's shared VAPID public key, so one subscription serves every computer of the account; everyone else gets this computer's own."
+    },
+    "app/api/sessions/[id]/export/route.ts": {
+      "disposition": "accepted",
+      "reason": "Fork session export uses the bundled SDK and preserves local access policy.",
+      "risk": "medium",
+      "drift": 78,
+      "structuralDrift": 78
+    },
+    "lib/stacked-dialog.ts": {
+      "disposition": "accepted",
+      "reason": "Fork dialog escape stacking and interaction guards.",
+      "risk": "medium",
+      "drift": 38,
+      "structuralDrift": 38
+    },
+    "app/api/subagents/profiles/route.ts": {
+      "disposition": "accepted",
+      "reason": "Fork built-in and shared subagent profile settings.",
+      "risk": "low",
+      "drift": 15,
+      "structuralDrift": 15
+    },
+    "app/api/auth/logout/[provider]/route.ts": {
+      "disposition": "accepted",
+      "reason": "Security boundary: fork credential-type-safe deletion and shared-model sign-outs; never widen credential deletion.",
+      "risk": "high",
+      "drift": 10,
+      "structuralDrift": 10
+    },
+    "lib/model-provider-check.ts": {
+      "disposition": "accepted",
+      "reason": "Fork provider and model availability checks.",
+      "risk": "low",
+      "drift": 7,
+      "structuralDrift": 7
+    },
+    "app/api/home/route.ts": {
+      "disposition": "accepted",
+      "reason": "Fork home routing; preserve device-group and home folder semantics on upstream changes.",
+      "risk": "low",
+      "drift": 4,
+      "structuralDrift": 4
+    },
+    "app/api/models/refresh/route.ts": {
+      "disposition": "accepted",
+      "reason": "Fork explicit catalog refresh behavior.",
+      "risk": "low",
+      "drift": 3,
+      "structuralDrift": 3
+    },
+    "app/login/page.tsx": {
+      "disposition": "accepted",
+      "reason": "Fork login appearance and behavior.",
+      "risk": "low",
+      "drift": 3,
+      "structuralDrift": 3
+    },
+    "app/api/plugins/route.ts": {
+      "disposition": "accepted",
+      "reason": "Fork plugin settings.",
+      "risk": "low",
+      "drift": 2,
+      "structuralDrift": 2
+    },
+    "app/api/subagents/settings/route.ts": {
+      "disposition": "accepted",
+      "reason": "Fork shared subagent settings.",
+      "risk": "low",
+      "drift": 2,
+      "structuralDrift": 2
+    },
+    "lib/file-upload-client.ts": {
+      "disposition": "accepted",
+      "reason": "Fork attachment upload handling.",
+      "risk": "low",
+      "drift": 2,
+      "structuralDrift": 2
+    },
+    "lib/models-config-store.ts": {
+      "disposition": "accepted",
+      "reason": "Fork model settings persistence.",
+      "risk": "low",
+      "drift": 1,
+      "structuralDrift": 1
     }
   },
   "forkOwnedPaths": [
