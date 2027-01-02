@@ -50,3 +50,11 @@ test("canonical notary notes resolve only a strict key filename, not a free-form
   assert.equal(notaryKeyId("apple/AuthKey_ABCD123456.p8 (team API key; notes)"), "ABCD123456");
   for (const text of ["../../password", "AuthKey_short.p8", "no key"]) assert.throws(() => notaryKeyId(text));
 });
+
+test("headless SSH uses hosted CI DMG presentation without bypassing notarization", async () => {
+  const source = await readFile(new URL("./build-macos-release.mjs", import.meta.url), "utf8");
+  assert.match(source, /process\.env\.CI = "true"/);
+  assert.match(source, /delete process\.env\.TAURI_BUNDLER_DMG_IGNORE_CI/);
+  assert.match(source, /validateNotaryResult\(result\)/);
+  assert.match(source, /"spctl", \["--assess"/);
+});

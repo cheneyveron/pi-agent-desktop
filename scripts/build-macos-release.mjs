@@ -51,6 +51,10 @@ export async function buildMacRelease({ root, preflight = false, verificationOnl
   process.env.APPLE_SIGNING_IDENTITY = signingIdentity;
   process.env.PI_AGENT_DESKTOP_UPDATER_PUBLIC_KEY = process.env.TAURI_UPDATER_PUBLIC_KEY;
   process.env.PAYLOAD_CANARY = "1";
+  // Match hosted Actions: avoid Finder/AppleScript DMG layout over headless SSH.
+  // This affects presentation only; all signing, notarization and assessments stay required.
+  process.env.CI = "true";
+  delete process.env.TAURI_BUNDLER_DMG_IGNORE_CI;
   // Notary authentication is checked even in preflight; no submission is made.
   const notaryArgs = ["--key", process.env.APPLE_API_KEY_PATH, "--key-id", process.env.APPLE_API_KEY, "--issuer", process.env.APPLE_API_ISSUER];
   run("xcrun", ["notarytool", "history", ...notaryArgs, "--output-format", "json"], { capture: true, timeout: 60_000 });
