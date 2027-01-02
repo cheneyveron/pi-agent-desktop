@@ -276,3 +276,25 @@ test("findLocalConfigDirs reports every .pi at any depth", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("Node parser-marker exception is exact-path and digest pinned; modified binaries and key bodies fail", async () => {
+  const marker = "\0-----BEGIN RSA PRIVATE KEY-----\0";
+  const body = "-----BEGIN PRIVATE KEY-----\n" + "A".repeat(64);
+  const root = await fixture({
+    "Pi Agent Server.app/Contents/MacOS/node": marker + body,
+    "server/node": marker,
+  });
+  try {
+    const entry = PAYLOAD_ALLOWED.find(entry => entry.sha256);
+    assert.match(entry.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(entry.path.test("Pi Agent Server.app/Contents/MacOS/node"));
+    assert.ok(!entry.path.test("server/Pi Agent Server.app/Contents/MacOS/node"));
+    const result = await scanPayload(root);
+    assert.equal(result.allowed.length, 0);
+    assert.deepEqual(rulesOf(result), [
+      "private-key Pi Agent Server.app/Contents/MacOS/node",
+      "private-key server/node",
+      "private-key-material Pi Agent Server.app/Contents/MacOS/node",
+    ]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

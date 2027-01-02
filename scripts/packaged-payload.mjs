@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
@@ -61,6 +62,12 @@ export const PAYLOAD_RULES = [
  * allowlisted anywhere, so this list cannot hide a key.
  */
 export const PAYLOAD_ALLOWED = [
+  {
+    rule: "private-key",
+    path: /^Pi Agent Server\.app\/Contents\/MacOS\/node$/,
+    sha256: "dd4bddbcbdb164dad81b35c610223711f43b3ff77c6c93115eb1dfa54aed1c13",
+    reason: "official Node v26.14.0 darwin-arm64 embeds four NUL-terminated OpenSSL PEM parser markers, not keys; only these exact independently inspected binary bytes are allowed (before codesigning)",
+  },
   {
     rule: "private-key",
     path: /(^|\/)node_modules\/npm\/(docs|man)\//,
@@ -129,8 +136,9 @@ export const findLocalConfigDirs = (root) => walkLocalConfigDirs(root);
  */
 export const pruneLocalConfig = (root) => walkLocalConfigDirs(root, { remove: true });
 
-function allowedBy(ruleId, path) {
-  return PAYLOAD_ALLOWED.find((entry) => entry.rule === ruleId && entry.path.test(path)) ?? null;
+function allowedBy(ruleId, path, buffer) {
+  return PAYLOAD_ALLOWED.find((entry) => entry.rule === ruleId && entry.path.test(path) &&
+    (!entry.sha256 || (buffer && createHash("sha256").update(buffer).digest("hex") === entry.sha256))) ?? null;
 }
 
 /**
@@ -147,8 +155,8 @@ export async function scanPayload(root, options = {}) {
   const allowed = [];
   let files = 0;
 
-  const record = (rule, path, extra = {}) => {
-    const entry = allowedBy(rule.id, path);
+  const record = (rule, path, extra = {}, buffer) => {
+    const entry = allowedBy(rule.id, path, buffer);
     if (entry) {
       allowed.push({ rule: rule.id, path, reason: entry.reason });
       return;
@@ -191,7 +199,7 @@ export async function scanPayload(root, options = {}) {
       for (const rule of PAYLOAD_RULES) {
         if (!rule.matchesContent) continue;
         if (rule.needle && !buffer.includes(rule.needle, 0, "latin1")) continue;
-        if (rule.matchesContent(decoded())) record(rule, path);
+        if (rule.matchesContent(decoded())) record(rule, path, {}, buffer);
       }
       if (buffer.includes("PRIVATE KEY-----", 0, "latin1") && ARMOURED_KEY_BODY.test(decoded())) {
         findings.push({
