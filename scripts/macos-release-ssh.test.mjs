@@ -58,3 +58,8 @@ test("headless SSH uses hosted CI DMG presentation without bypassing notarizatio
   assert.match(source, /validateNotaryResult\(result\)/);
   assert.match(source, /"spctl", \["--assess"/);
 });
+
+test("codesign team requirement is explicitly inline, never interpreted as a filename", async () => {
+  const source = await readFile(new URL("./build-macos-release.mjs", import.meta.url), "utf8");
+  assert.ok(source.includes(`"-R", '=anchor apple generic and certificate leaf[subject.OU] = "4635NH2359"'`));
+});

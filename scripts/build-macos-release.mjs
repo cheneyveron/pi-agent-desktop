@@ -88,7 +88,7 @@ export async function buildMacRelease({ root, preflight = false, verificationOnl
     const app = await exactlyOne("macos", ".app");
     const dmg = await exactlyOne("dmg", ".dmg");
     run("codesign", ["--verify", "--deep", "--strict", app]);
-    run("codesign", ["--verify", "-R", 'anchor apple generic and certificate leaf[subject.OU] = "4635NH2359"', app]);
+    run("codesign", ["--verify", "-R", '=anchor apple generic and certificate leaf[subject.OU] = "4635NH2359"', app]);
     run("xcrun", ["stapler", "validate", app]);
     run("spctl", ["--assess", "--type", "execute", app]);
     const result = JSON.parse(run("xcrun", ["notarytool", "submit", dmg, ...notaryArgs, "--wait", "--timeout", "45m", "--output-format", "json"], { capture: true, timeout: 46 * 60_000 }));
