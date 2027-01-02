@@ -72,3 +72,6 @@ e2e_*.mjs
 
 # Built phone shell for the relay entry host (npm run relay:shell)
 /relay-shell/dist/
+
+# Local-only Mac mini signing verification output
+.macos-builds/

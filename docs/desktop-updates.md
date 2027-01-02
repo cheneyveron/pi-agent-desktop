@@ -42,6 +42,14 @@ verification. The key is never printed by the workflow.
 
 Never commit the private key or its password. The public key is embedded at compile time only in release builds. Local builds deliberately do not register the updater plugin.
 
+### Mac mini migration (staged; production unchanged)
+
+The operator-only SSH build/preflight tools and the remaining production cutover
+requirements are documented in [macos-mini-release.md](macos-mini-release.md).
+No persistent public-repository runner is registered. The current release workflow
+still uses hosted macOS and retains its all-platform draft gate until the trusted
+artifact handoff is implemented and verified.
+
 ### macOS Developer ID signing and notarization
 
 macOS builds are signed with a **Developer ID Application** certificate of
