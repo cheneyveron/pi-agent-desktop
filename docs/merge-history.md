@@ -23,7 +23,7 @@ Decision: gradually move to independent evolution, following the pi SDK closely 
   - Other: #2133 `824c7f4f` (terminal IME punctuation), #2194 `2d41089b` (search limits, on the fork's own text cache), #2021 `9e68d619` (headless TUI), #1977 `595071f1` (extension panel Close sends Esc).
   - Not ported: #1795's submodule project roots and #1875's missing-folder answer, whose tests sat beside these.
 
-## 2027-01-02 weekly selective sync (in validation)
+## 2027-01-02 weekly selective sync (desktop 0.9.13)
 
 - Desktop upstream `abcwyc/pi-agent-desktop` remains at `3f6900d8`, already merged by `647e6586`; no whole-tag merge is needed.
 - pi-web inventory checked through `eee157a6` (257 commits after the previous review checkpoint `9e1f32be`). This is a targeted security/SDK batch, not a claim that all 257 commits have been semantically reviewed or ported. Keep the previous full-review checkpoint above until that review is complete.
