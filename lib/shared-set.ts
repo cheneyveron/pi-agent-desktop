@@ -559,13 +559,14 @@ export class SharedSet<L, A extends SharedSetAnswer = SharedSetAnswer> {
       for (const key of keysOf(this.config.fixedKeys, values, doc.items)) {
         if (this.ignoredKey(local, key)) continue;
         const localValue = values[key];
-        const shared = live(doc, key);
+        const sharedItem = isOn(doc) ? doc.items[key] : undefined;
+        const liveItem = sharedItem && sharedItem.n >= doc.on.n ? sharedItem : undefined;
+        const shared = liveItem ? liveItem.value : null;
         if (shared !== null) {
           if (laterWins && localValue !== undefined) {
             const rev = this.revision(local, key, localValue) ?? 0;
             const candidate: SharedItem = { value: localValue, n: Math.max(doc.on.n, rev, 1), by: group.self };
-            const sharedItem = doc.items[key];
-            if (!sharedItem || later(candidate, sharedItem)) {
+            if (!liveItem || later(candidate, liveItem)) {
               items[key] = candidate;
               maxN = Math.max(maxN, candidate.n);
               usedRevision = true;
@@ -574,6 +575,21 @@ export class SharedSet<L, A extends SharedSetAnswer = SharedSetAnswer> {
             }
           } else {
             apply.set(key, shared);
+          }
+        } else if (liveItem && laterWins) {
+          // The set holds a removal item. A local copy that is newer wins back;
+          // otherwise the removal reaches this newcomer too. A fresh set has no
+          // removal items, so the first round never deletes anything.
+          if (localValue !== undefined) {
+            const rev = this.revision(local, key, localValue) ?? 0;
+            const candidate: SharedItem = { value: localValue, n: Math.max(doc.on.n, rev, 1), by: group.self };
+            if (later(candidate, liveItem)) {
+              items[key] = candidate;
+              maxN = Math.max(maxN, candidate.n);
+              usedRevision = true;
+            } else {
+              apply.set(key, null);
+            }
           }
         } else if (localValue !== undefined) {
           const rev = startedHere ? this.revision(local, key, localValue) : undefined;
